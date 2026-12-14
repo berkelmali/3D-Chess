@@ -1,0 +1,1789 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { initWizardChess } from './wizardChessEngine.js';
+import {
+  BOTS,
+  BOARD_SKINS,
+  PIECE_SKINS,
+  PIECE_GLYPH,
+  PIECE_VALUE,
+  REASON_TEXT,
+  DRAW_REWARD_RATIO,
+  LOSS_REWARD,
+  FIRST_WIN_MULTIPLIER,
+  ASSIST_PENALTY,
+  THEMES,
+  THEME_BUNDLE_DISCOUNT,
+  type Bot
+} from './game/data';
+import { boardThumbnail } from './game/themes.js';
+import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, type Profile } from './game/profile';
+import type { Account } from './game/account';
+import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
+import { BerkSeal, AUTHOR } from './Seal';
+
+const APP_VERSION = '1.5.0';
+import { play, setSoundEnabled, setVolume } from './game/sound';
+
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'game';
+type MoveEntry = { san: string; color: 'w' | 'b'; capturedType: string | null };
+type GameResult = {
+  outcome: 'win' | 'loss' | 'draw';
+  reason: string;
+  gold: number;
+  ratingDelta: number;
+  newRating: number;
+  firstWin: boolean;
+  assisted: boolean;
+};
+
+type OnlineModule = typeof import('./game/online');
+type AccountModule = typeof import('./game/account');
+type OnlineSession = { code: string; uid: string; color: 'w' | 'b'; unsubs: (() => void)[] };
+const ONLINE_WIN_REWARD = 60;
+const ONLINE_DRAW_REWARD = 25;
+
+type WizardApi = {
+  applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number) => boolean;
+  endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
+  toggleUI?: (force?: boolean) => void;
+  enterMenu?: (kind?: string) => void;
+  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean }) => void;
+  resign?: () => boolean;
+  takeback?: () => boolean;
+  requestHint?: () => Promise<unknown>;
+  applySkin?: (o: { pieces?: unknown; board?: unknown }) => void;
+  setCinematicCaptures?: (v: boolean) => void;
+};
+
+function api(): WizardApi {
+  return ((window as unknown as { wizardChess?: WizardApi }).wizardChess || {}) as WizardApi;
+}
+
+const SAN_FIGURINE: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
+function figurine(san: string) {
+  return san.replace(/^[KQRBN]/, (m) => SAN_FIGURINE[m] || m).replace(/=Q/, '=♕');
+}
+
+export default function App() {
+  const initializedRef = useRef(false);
+  const [screen, setScreen] = useState<Screen>('loading');
+  const [profile, setProfile] = useState<Profile>(() => loadProfile());
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+
+  // Hesap (Firebase e-posta/şifre). null = misafir
+  const acctModRef = useRef<AccountModule | null>(null);
+  const [acctMod, setAcctMod] = useState<AccountModule | null>(null);
+  const [acctModError, setAcctModError] = useState<string | null>(null);
+  const [account, setAccount] = useState<Account | null>(null);
+  const accountRef = useRef<Account | null>(null);
+  const profileKeyRef = useRef(profileKey(null));
+  const cloudReadyRef = useRef<string | null>(null); // bulutla karşılaştırması yapılmış hesap uid'i
+  const syncTimerRef = useRef<number | null>(null);
+  const registeringRef = useRef(false);
+  const [sync, setSync] = useState<SyncState>('idle');
+  const [lastSync, setLastSync] = useState<number | null>(null);
+  const [engineReady, setEngineReady] = useState(false);
+  const [authKnown, setAuthKnown] = useState(false);
+  const [authBack, setAuthBack] = useState(false);
+
+  // Oyun durumu
+  const [bot, setBot] = useState<Bot>(BOTS[2]);
+  const [colorChoice, setColorChoice] = useState<'w' | 'random' | 'b'>('w');
+  const [playerColor, setPlayerColor] = useState<'w' | 'b'>('w');
+  const [moves, setMoves] = useState<MoveEntry[]>([]);
+  const [thinking, setThinking] = useState(false);
+  const [check, setCheck] = useState<{ color: 'w' | 'b'; escapeMoves: number } | null>(null);
+  const [checkFlash, setCheckFlash] = useState(0);
+  const [result, setResult] = useState<GameResult | null>(null);
+  const [showResult, setShowResult] = useState(false);
+  const [confirmResign, setConfirmResign] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [goldAnim, setGoldAnim] = useState(0);
+  const assistRef = useRef(false);
+  const gameIdRef = useRef(0);
+  const resultHandledRef = useRef(-1);
+  const botRef = useRef(bot);
+  botRef.current = bot;
+  const playerColorRef = useRef(playerColor);
+  playerColorRef.current = playerColor;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+
+  // Online çok oyunculu
+  const onlineRef = useRef<OnlineSession | null>(null);
+  const onlineModRef = useRef<OnlineModule | null>(null);
+  const [mpView, setMpView] = useState<'home' | 'waiting'>('home');
+  const [mpCode, setMpCode] = useState('');
+  const [joinInput, setJoinInput] = useState('');
+  const [mpBusy, setMpBusy] = useState<string | null>(null);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpColor, setMpColor] = useState<'w' | 'random' | 'b'>('random');
+  const [oppOffline, setOppOffline] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const isOnline = bot.id === 'online';
+
+  // Mağaza
+  const [shopTab, setShopTab] = useState<'themes' | 'pieces' | 'boards'>('themes');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const moveListRef = useRef<HTMLDivElement>(null);
+
+  // ---------------------------------------------------------------------------
+  // Bulut eşitleme
+  // ---------------------------------------------------------------------------
+  /** Hesabın bulut profilini yerel kopyayla karşılaştırır; yeni olan kazanır. */
+  const reconcileCloud = useCallback(async (acc: Account, local: Profile | null) => {
+    const mod = acctModRef.current;
+    if (!mod) return;
+    const key = profileKey(acc.uid);
+    setSync('saving');
+    try {
+      const cloud = await mod.loadCloudProfile(acc.uid);
+      if (accountRef.current?.uid !== acc.uid) return;
+      if (cloud && (!local || cloud.updatedAt >= local.updatedAt)) {
+        const p = { ...cloud, name: accountRef.current.username };
+        saveProfile(p, key);
+        setProfile(p);
+        profileRef.current = p;
+        window.dispatchEvent(new CustomEvent('wc:profile-swapped'));
+      } else {
+        await mod.saveCloudProfile(acc.uid, profileRef.current);
+      }
+      cloudReadyRef.current = acc.uid;
+      setSync('saved');
+      setLastSync(Date.now());
+    } catch (e) {
+      if (accountRef.current?.uid === acc.uid) setSync('error');
+    }
+  }, []);
+
+  const cloudSaveNow = useCallback(async () => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const acc = accountRef.current;
+    const mod = acctModRef.current;
+    if (!acc || !mod) return;
+    // Bulut henüz okunamadıysa (ör. çevrimdışı açılış) üstüne yazmadan önce karşılaştır
+    if (cloudReadyRef.current !== acc.uid) return reconcileCloud(acc, profileRef.current);
+    setSync('saving');
+    try {
+      await mod.saveCloudProfile(acc.uid, profileRef.current);
+      if (accountRef.current?.uid !== acc.uid) return;
+      setSync('saved');
+      setLastSync(Date.now());
+    } catch (e) {
+      if (accountRef.current?.uid !== acc.uid) return;
+      setSync('error');
+      // bağlantı gelince tekrar dene
+      syncTimerRef.current = window.setTimeout(() => cloudSaveNow(), 30000);
+    }
+  }, [reconcileCloud]);
+
+  const scheduleCloudSave = useCallback(() => {
+    if (!accountRef.current) return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => cloudSaveNow(), 1500);
+  }, [cloudSaveNow]);
+
+  const updateProfile = useCallback(
+    (fn: (p: Profile) => Profile) => {
+      setProfile((prev) => {
+        const next = { ...fn(prev), updatedAt: Date.now() };
+        saveProfile(next, profileKeyRef.current);
+        profileRef.current = next;
+        return next;
+      });
+      scheduleCloudSave();
+    },
+    [scheduleCloudSave]
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2600);
+  }, []);
+
+  // Skinleri motora uygula
+  const applyEquipped = useCallback((p: Profile, previewPieces?: string, previewBoard?: string) => {
+    const pieces = PIECE_SKINS.find((s) => s.id === (previewPieces || p.equippedPieces)) || PIECE_SKINS[0];
+    const board = BOARD_SKINS.find((s) => s.id === (previewBoard || p.equippedBoards)) || BOARD_SKINS[0];
+    api().applySkin?.({ pieces, board });
+  }, []);
+
+  /** Hesapla giriş yapıldığında (ya da kayıtlı oturum açılışta geri yüklendiğinde) profili hesaba geçirir */
+  const activateAccount = useCallback(
+    (acc: Account, importGuest = false) => {
+      accountRef.current = acc;
+      setAccount(acc);
+      const key = profileKey(acc.uid);
+      profileKeyRef.current = key;
+      cloudReadyRef.current = null;
+      const local = hasLocalProfile(key) ? loadProfile(key) : null;
+      let base: Profile;
+      if (importGuest) {
+        base = { ...loadProfile(), updatedAt: Date.now() };
+        // misafir ilerlemesi hesaba taşındı, bu bilgisayardaki misafir profili sıfırdan başlar
+        saveProfile(defaultProfile());
+      } else {
+        base = local || defaultProfile();
+      }
+      base = { ...base, name: acc.username };
+      saveProfile(base, key);
+      setProfile(base);
+      profileRef.current = base;
+      applyEquipped(base);
+      if (importGuest) {
+        // yeni hesap: bulutta profil yok, doğrudan yükle
+        cloudReadyRef.current = acc.uid;
+        cloudSaveNow();
+      } else {
+        reconcileCloud(acc, local);
+      }
+    },
+    [applyEquipped, cloudSaveNow, reconcileCloud]
+  );
+
+  /** Çıkış yapıldığında misafir profiline döner */
+  const activateGuest = useCallback(() => {
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = null;
+    accountRef.current = null;
+    setAccount(null);
+    cloudReadyRef.current = null;
+    profileKeyRef.current = profileKey(null);
+    const g = loadProfile();
+    setProfile(g);
+    profileRef.current = g;
+    applyEquipped(g);
+    setSync('idle');
+    setLastSync(null);
+  }, [applyEquipped]);
+
+  // Hesap sistemini yükle ve oturumu dinle
+  useEffect(() => {
+    let unsub: (() => void) | null = null;
+    let cancelled = false;
+    const fallback = window.setTimeout(() => setAuthKnown(true), 6000);
+    import('./game/account')
+      .then((mod) => {
+        if (cancelled) return;
+        acctModRef.current = mod;
+        setAcctMod(mod);
+        let first = true;
+        unsub = mod.watchAccount((acc) => {
+          if (registeringRef.current) return;
+          const cur = accountRef.current;
+          if (acc && (!cur || cur.uid !== acc.uid)) activateAccount(acc);
+          else if (!acc && cur) activateGuest();
+          if (first) {
+            first = false;
+            window.clearTimeout(fallback);
+            setAuthKnown(true);
+          }
+        });
+      })
+      .catch((e) => {
+        window.clearTimeout(fallback);
+        setAcctModError('Hesap sistemi yüklenemedi: ' + String(e?.message || e));
+        setAuthKnown(true);
+      });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [activateAccount, activateGuest]);
+
+  // Bulut profili gelince skinleri uygula
+  useEffect(() => {
+    const on = () => applyEquipped(profileRef.current);
+    window.addEventListener('wc:profile-swapped', on);
+    return () => window.removeEventListener('wc:profile-swapped', on);
+  }, [applyEquipped]);
+
+  // Kapanırken bekleyen kaydı gönder
+  useEffect(() => {
+    const on = () => {
+      if (syncTimerRef.current) cloudSaveNow();
+    };
+    window.addEventListener('beforeunload', on);
+    return () => window.removeEventListener('beforeunload', on);
+  }, [cloudSaveNow]);
+
+  // Motor ve oturum hazır olunca: hesap ya da hatırlanan misafir → menü, değilse giriş ekranı
+  useEffect(() => {
+    if (!engineReady || !authKnown || screenRef.current !== 'loading') return;
+    if (accountRef.current || localStorage.getItem('wc_guest_mode') === '1') setScreen('menu');
+    else {
+      setAuthBack(false);
+      setScreen('auth');
+    }
+  }, [engineReady, authKnown]);
+
+  // Motoru başlat
+  useEffect(() => {
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+    initWizardChess();
+  }, []);
+
+  // Ayarlar
+  useEffect(() => {
+    setSoundEnabled(profile.settings.sound);
+    setVolume(profile.settings.volume);
+    api().setCinematicCaptures?.(profile.settings.cinematic);
+  }, [profile.settings]);
+
+  // Motor olayları
+  useEffect(() => {
+    const onReady = () => {
+      applyEquipped(profileRef.current);
+      setEngineReady(true);
+    };
+    const onMove = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      setMoves((prev) => {
+        const next = prev.slice(0, Math.max(0, d.ply - 1));
+        next.push({ san: d.san, color: d.color, capturedType: d.capturedType });
+        return next;
+      });
+      const sess = onlineRef.current;
+      if (sess && onlineModRef.current && d.color === sess.color) {
+        onlineModRef.current
+          .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c])
+          .catch(() => setMpError('Hamle gönderilemedi. İnternet bağlantını kontrol et.'));
+      }
+      if (d.san.includes('#') || d.san.includes('+')) return; // şah sesi ayrıca çalınır
+      if (d.promotion) play('promote');
+      else if (d.capture) play('capture');
+      else if (d.castle) play('castle');
+      else play('move');
+    };
+    const onUndo = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      setMoves((prev) => prev.slice(0, d.ply));
+    };
+    const onThinking = (e: Event) => setThinking(Boolean((e as CustomEvent).detail?.thinking));
+    const onCheck = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      if (d.inCheck) {
+        setCheck({ color: d.color, escapeMoves: d.escapeMoves });
+        setCheckFlash((n) => n + 1);
+        play('check');
+      } else {
+        setCheck(null);
+      }
+    };
+    const onGameOver = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      if (resultHandledRef.current === gameIdRef.current) return;
+      resultHandledRef.current = gameIdRef.current;
+      setCheck(null);
+      setThinking(false);
+      const pc = playerColorRef.current;
+      const b = botRef.current;
+      const outcome: GameResult['outcome'] = d.result === 'draw' ? 'draw' : d.result === pc ? 'win' : 'loss';
+      const p = profileRef.current;
+      const prevBot = p.bots[b.id] || { wins: 0, losses: 0, draws: 0 };
+      const firstWin = outcome === 'win' && prevBot.wins === 0 && b.id !== 'online';
+      const assisted = assistRef.current;
+      let gold = 0;
+      const online = b.id === 'online';
+      if (online) {
+        if (outcome === 'win') gold = d.ply >= 6 || d.reason === 'checkmate' ? ONLINE_WIN_REWARD : 10;
+        else if (outcome === 'draw') gold = ONLINE_DRAW_REWARD;
+        else if (d.reason !== 'resign' && d.ply >= 10) gold = LOSS_REWARD;
+        const sess = onlineRef.current;
+        if (sess && onlineModRef.current) onlineModRef.current.sendResult(sess.code, sess.uid, d.result, d.reason);
+      } else if (outcome === 'win') gold = b.reward * (firstWin ? FIRST_WIN_MULTIPLIER : 1);
+      else if (outcome === 'draw') gold = Math.round(b.reward * DRAW_REWARD_RATIO);
+      else if (d.reason !== 'resign' && d.ply >= 10) gold = LOSS_REWARD;
+      if (assisted && outcome !== 'loss') gold = Math.round(gold * ASSIST_PENALTY);
+      const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
+      const delta = eloDelta(p.rating, b.elo, score, p.games);
+      const newRating = Math.max(100, p.rating + delta);
+      updateProfile((prev) => ({
+        ...prev,
+        gold: prev.gold + gold,
+        rating: newRating,
+        peakRating: Math.max(prev.peakRating, newRating),
+        games: prev.games + 1,
+        wins: prev.wins + (outcome === 'win' ? 1 : 0),
+        losses: prev.losses + (outcome === 'loss' ? 1 : 0),
+        draws: prev.draws + (outcome === 'draw' ? 1 : 0),
+        bots: {
+          ...prev.bots,
+          [b.id]: {
+            wins: prevBot.wins + (outcome === 'win' ? 1 : 0),
+            losses: prevBot.losses + (outcome === 'loss' ? 1 : 0),
+            draws: prevBot.draws + (outcome === 'draw' ? 1 : 0)
+          }
+        }
+      }));
+      setOppOffline(null);
+      setResult({ outcome, reason: d.reason, gold, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
+      const delay = d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900;
+      const gid = gameIdRef.current;
+      window.setTimeout(() => {
+        if (gameIdRef.current !== gid) return;
+        setShowResult(true);
+        play(outcome === 'win' ? 'win' : outcome === 'loss' ? 'lose' : 'draw');
+        if (gold > 0) window.setTimeout(() => play('coin'), 700);
+      }, delay);
+    };
+    window.addEventListener('wc:ready', onReady);
+    window.addEventListener('wc:move', onMove);
+    window.addEventListener('wc:undo', onUndo);
+    window.addEventListener('wc:thinking', onThinking);
+    window.addEventListener('wc:check', onCheck);
+    window.addEventListener('wc:gameover', onGameOver);
+    return () => {
+      window.removeEventListener('wc:ready', onReady);
+      window.removeEventListener('wc:move', onMove);
+      window.removeEventListener('wc:undo', onUndo);
+      window.removeEventListener('wc:thinking', onThinking);
+      window.removeEventListener('wc:check', onCheck);
+      window.removeEventListener('wc:gameover', onGameOver);
+    };
+  }, [applyEquipped, updateProfile]);
+
+  // Altın sayacı animasyonu
+  useEffect(() => {
+    if (!showResult || !result || result.gold <= 0) {
+      setGoldAnim(0);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const tick = (t: number) => {
+      const u = Math.min(1, (t - start) / 1200);
+      setGoldAnim(Math.round(result.gold * (1 - Math.pow(1 - u, 3))));
+      if (u < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [showResult, result]);
+
+  // Online: rakip bağlantısı koparsa 60 sn sonra maç bizim olur
+  useEffect(() => {
+    if (oppOffline === null) return;
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNowTick(t);
+      const sess = onlineRef.current;
+      if (t - oppOffline >= 60000 && sess && onlineModRef.current) {
+        window.clearInterval(id);
+        onlineModRef.current.sendResult(sess.code, sess.uid, sess.color, 'abandon');
+        api().endGameRemote?.({ result: sess.color, reason: 'abandon' });
+        setOppOffline(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [oppOffline]);
+
+  // Hamle listesi otomatik kaydırma
+  useEffect(() => {
+    const el = moveListRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [moves]);
+
+  // ---------------------------------------------------------------------------
+  // Eylemler
+  // ---------------------------------------------------------------------------
+  const cleanupOnline = () => {
+    const sess = onlineRef.current;
+    onlineRef.current = null;
+    setOppOffline(null);
+    if (!sess) return;
+    sess.unsubs.forEach((u) => {
+      try {
+        u();
+      } catch (e) {}
+    });
+    if (onlineModRef.current && sess.code) onlineModRef.current.leaveRoom(sess.code, sess.uid);
+  };
+
+  const goMenu = () => {
+    play('click');
+    if (onlineRef.current && screenRef.current === 'game' && !result) {
+      // maçtan çıkmak teslim olmak sayılır
+      api().resign?.();
+    }
+    cleanupOnline();
+    setMpView('home');
+    setShowResult(false);
+    setResult(null);
+    setCheck(null);
+    setConfirmResign(false);
+    setThinking(false);
+    gameIdRef.current++;
+    applyEquipped(profileRef.current);
+    api().enterMenu?.('menu');
+    api().toggleUI?.(false);
+    setScreen('menu');
+  };
+
+  // Klavye: Esc
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmResign) setConfirmResign(false);
+      else if (screenRef.current === 'auth' && !authBack) return;
+      else if (!['game', 'menu', 'loading'].includes(screenRef.current)) goMenu();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const openScreen = (s: Screen) => {
+    play('click');
+    if (s === 'auth') setAuthBack(true);
+    if (s === 'shop') api().enterMenu?.('shop');
+    else if (screenRef.current === 'shop') api().enterMenu?.('menu');
+    setScreen(s);
+  };
+
+  const startGame = (b: Bot = bot, choice: 'w' | 'b' | 'random' = colorChoice, online = false) => {
+    if (!online) cleanupOnline();
+    const color: 'w' | 'b' = choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
+    gameIdRef.current++;
+    assistRef.current = false;
+    setBot(b);
+    setPlayerColor(color);
+    setMoves([]);
+    setCheck(null);
+    setResult(null);
+    setShowResult(false);
+    setConfirmResign(false);
+    setThinking(false);
+    applyEquipped(profileRef.current);
+    setScreen('game');
+    screenRef.current = 'game';
+    botRef.current = b;
+    playerColorRef.current = color;
+    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.cinematic, online });
+    play('start');
+  };
+
+  const onHint = () => {
+    if (result) return;
+    assistRef.current = true;
+    play('click');
+    showToast('İpucu: önerilen taş ve hedef kare tahtada işaretlendi');
+  };
+
+  const onTakeback = () => {
+    if (result) return;
+    const ok = api().takeback?.();
+    if (ok) {
+      assistRef.current = true;
+      setCheck(null);
+      play('click');
+    } else {
+      play('error');
+    }
+  };
+
+  const onResign = () => {
+    setConfirmResign(false);
+    api().resign?.();
+  };
+
+  const loadOnline = async () => {
+    if (!onlineModRef.current) onlineModRef.current = await import('./game/online');
+    return onlineModRef.current;
+  };
+
+  const startOnlineGame = (mod: OnlineModule, code: string, uid: string, color: 'w' | 'b', oppName: string, oppRating: number) => {
+    const opp: Bot = {
+      id: 'online',
+      level: 0,
+      name: oppName || 'Rakip',
+      title: 'Online rakip',
+      elo: oppRating || 800,
+      avatar: '🌐',
+      color: '#4ea8de',
+      reward: ONLINE_WIN_REWARD,
+      quote: '',
+      description: ''
+    };
+    const sess: OnlineSession = { code, uid, color, unsubs: [] };
+    onlineRef.current = sess;
+    setMpError(null);
+    startGame(opp, color, true);
+    sess.unsubs.push(
+      mod.watchMoves(code, (_i, mv) => {
+        if (mv.by === uid) return;
+        api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1]);
+      })
+    );
+    sess.unsubs.push(
+      mod.watchRoom(code, (room) => {
+        if (!room || onlineRef.current !== sess) return;
+        if (room.result && room.result.by !== uid) {
+          api().endGameRemote?.({ result: room.result.result, reason: room.result.reason });
+        }
+        const oppUid = room.hostUid === uid ? room.guestUid : room.hostUid;
+        const present = oppUid ? room.presence?.[oppUid] : undefined;
+        if (present === false) setOppOffline((prev) => prev ?? Date.now());
+        else setOppOffline(null);
+      })
+    );
+  };
+
+  const createOnlineRoom = async () => {
+    setMpError(null);
+    setMpBusy('Oda kuruluyor…');
+    try {
+      const mod = await loadOnline();
+      const p = profileRef.current;
+      const { code, uid, color } = await mod.createRoom(p.name, p.rating, mpColor);
+      setMpCode(code);
+      setMpView('waiting');
+      const sess: OnlineSession = { code, uid, color, unsubs: [] };
+      onlineRef.current = sess;
+      let started = false;
+      const unsub = mod.watchRoom(code, (room) => {
+        if (started || onlineRef.current !== sess || !room) return;
+        if (room.guestUid && room.status === 'playing') {
+          started = true;
+          unsub();
+          sess.unsubs = [];
+          play('start');
+          startOnlineGame(mod, code, uid, color, room.guestName || 'Rakip', room.guestRating || 800);
+        }
+      });
+      sess.unsubs.push(unsub);
+    } catch (e) {
+      const mod = onlineModRef.current;
+      setMpError(mod ? mod.friendlyError(e) : String(e));
+    } finally {
+      setMpBusy(null);
+    }
+  };
+
+  const joinOnlineRoom = async () => {
+    setMpError(null);
+    setMpBusy('Odaya bağlanılıyor…');
+    try {
+      const mod = await loadOnline();
+      const p = profileRef.current;
+      const { code, uid, color, room } = await mod.joinRoom(joinInput, p.name, p.rating);
+      startOnlineGame(mod, code, uid, color, room.hostName || 'Rakip', room.hostRating || 800);
+    } catch (e) {
+      const mod = onlineModRef.current;
+      setMpError(mod ? mod.friendlyError(e) : String(e));
+    } finally {
+      setMpBusy(null);
+    }
+  };
+
+  const cancelWaiting = () => {
+    play('click');
+    cleanupOnline();
+    setMpView('home');
+  };
+
+  const playAsGuest = () => {
+    play('click');
+    localStorage.setItem('wc_guest_mode', '1');
+    if (accountRef.current) activateGuest();
+    setScreen('menu');
+  };
+
+  const onAccountChanged = (acc: Account) => {
+    accountRef.current = acc;
+    setAccount(acc);
+    if (profileRef.current.name !== acc.username) updateProfile((p) => ({ ...p, name: acc.username }));
+  };
+
+  const doLogout = async () => {
+    const mod = acctModRef.current;
+    if (!mod) return;
+    if (syncTimerRef.current || sync === 'error') await cloudSaveNow();
+    cleanupOnline();
+    await mod.logout();
+    activateGuest();
+    localStorage.removeItem('wc_guest_mode');
+    setAuthBack(false);
+    setScreen('auth');
+    showToast('Çıkış yapıldı');
+  };
+
+  const buy = (kind: 'pieces' | 'boards', id: string, price: number) => {
+    const p = profileRef.current;
+    if (p.gold < price) {
+      play('error');
+      showToast(`Yetersiz altın: ${price - p.gold} altın daha gerekiyor`);
+      return;
+    }
+    play('coin');
+    updateProfile((prev) => {
+      const next = { ...prev, gold: prev.gold - price };
+      if (kind === 'pieces') {
+        next.ownedPieces = [...prev.ownedPieces, id];
+        next.equippedPieces = id;
+      } else {
+        next.ownedBoards = [...prev.ownedBoards, id];
+        next.equippedBoards = id;
+      }
+      applyEquipped(next);
+      return next;
+    });
+    showToast('Satın alındı ve kuşanıldı!');
+  };
+
+  const bundleInfo = (t: (typeof THEMES)[number], p: Profile = profile) => {
+    const piece = PIECE_SKINS.find((s) => s.id === t.pieces)!;
+    const board = BOARD_SKINS.find((s) => s.id === t.board)!;
+    const needPiece = !p.ownedPieces.includes(piece.id);
+    const needBoard = !p.ownedBoards.includes(board.id);
+    const full = (needPiece ? piece.price : 0) + (needBoard ? board.price : 0);
+    const both = needPiece && needBoard;
+    const price = both ? Math.round((full * (1 - THEME_BUNDLE_DISCOUNT)) / 10) * 10 : full;
+    return { piece, board, needPiece, needBoard, full, price, both, owned: !needPiece && !needBoard };
+  };
+
+  const buyTheme = (t: (typeof THEMES)[number]) => {
+    const info = bundleInfo(t, profileRef.current);
+    const p = profileRef.current;
+    if (p.gold < info.price) {
+      play('error');
+      showToast(`Yetersiz altın: ${info.price - p.gold} altın daha gerekiyor`);
+      return;
+    }
+    play('coin');
+    updateProfile((prev) => {
+      const next = {
+        ...prev,
+        gold: prev.gold - info.price,
+        ownedPieces: prev.ownedPieces.includes(t.pieces) ? prev.ownedPieces : [...prev.ownedPieces, t.pieces],
+        ownedBoards: prev.ownedBoards.includes(t.board) ? prev.ownedBoards : [...prev.ownedBoards, t.board],
+        equippedPieces: t.pieces,
+        equippedBoards: t.board
+      };
+      applyEquipped(next);
+      return next;
+    });
+    showToast(`${t.name} teması açıldı ve kuşanıldı!`);
+  };
+
+  const equipTheme = (t: (typeof THEMES)[number]) => {
+    play('click');
+    updateProfile((prev) => {
+      const next = { ...prev, equippedPieces: t.pieces, equippedBoards: t.board };
+      applyEquipped(next);
+      return next;
+    });
+  };
+
+  const equip = (kind: 'pieces' | 'boards', id: string) => {
+    play('click');
+    updateProfile((prev) => {
+      const next = kind === 'pieces' ? { ...prev, equippedPieces: id } : { ...prev, equippedBoards: id };
+      applyEquipped(next);
+      return next;
+    });
+  };
+
+  const setSetting = <K extends keyof Profile['settings']>(k: K, v: Profile['settings'][K]) => {
+    updateProfile((prev) => ({ ...prev, settings: { ...prev.settings, [k]: v } }));
+  };
+
+  // ---------------------------------------------------------------------------
+  // Türetilmiş değerler
+  // ---------------------------------------------------------------------------
+  const capturedBy = useMemo(() => {
+    const res: Record<'w' | 'b', string[]> = { w: [], b: [] };
+    for (const m of moves) if (m.capturedType) res[m.color].push(m.capturedType);
+    const order = ['queen', 'rook', 'bishop', 'knight', 'pawn'];
+    res.w.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    res.b.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return res;
+  }, [moves]);
+  const material = (c: 'w' | 'b') => capturedBy[c].reduce((s, t) => s + (PIECE_VALUE[t] || 0), 0);
+  const oppColor: 'w' | 'b' = playerColor === 'w' ? 'b' : 'w';
+  const diffPlayer = material(playerColor) - material(oppColor);
+  const moveRows = useMemo(() => {
+    const rows: { n: number; w?: string; b?: string }[] = [];
+    moves.forEach((m, i) => {
+      const n = Math.floor(i / 2);
+      if (!rows[n]) rows[n] = { n: n + 1 };
+      if (i % 2 === 0) rows[n].w = m.san;
+      else rows[n].b = m.san;
+    });
+    return rows;
+  }, [moves]);
+
+  const playerInCheck = check && check.color === playerColor;
+  const guestHasProgress = useMemo(() => {
+    if (screen !== 'auth') return false;
+    const g = loadProfile();
+    return g.games > 0 || g.ownedPieces.length > 1 || g.ownedBoards.length > 1 || g.gold !== defaultProfile().gold;
+  }, [screen, account]);
+  const winRate = profile.games ? Math.round((profile.wins / profile.games) * 100) : 0;
+  const botRecord = profile.bots[bot.id];
+
+  // ---------------------------------------------------------------------------
+  // Görünüm
+  // ---------------------------------------------------------------------------
+  return (
+    <div className={`app-root screen-${screen}`}>
+      <div id="loading-overlay">
+        <div className="loader-title">Wizard Chess</div>
+        <div className="loader-sub">Katedral Sürümü</div>
+        <div className="loader-seal">
+          <BerkSeal size={84} spin />
+          <span>
+            {AUTHOR} <em>imzalı sürüm</em>
+          </span>
+        </div>
+        <div className="loader-bar-wrap">
+          <div className="loader-bar" id="loader-bar"></div>
+        </div>
+        <div id="loader-text">Katedral ve heykeller yükleniyor...</div>
+      </div>
+
+      <div id="canvas-container"></div>
+
+      {/* Üst bilgi çubuğu (menü ekranları) */}
+      {screen !== 'game' && screen !== 'loading' && screen !== 'auth' && (
+        <div className="topbar">
+          <div
+            className={`topbar-chip account-chip ${account ? 'signed' : ''}`}
+            id="topbar-account"
+            title={account ? 'Hesap' : 'Giriş yap / Kayıt ol'}
+            onClick={() => openScreen(account ? 'account' : 'auth')}
+          >
+            {account ? (
+              <>
+                <span className={`sync-dot ${sync}`} /> {account.username}
+              </>
+            ) : (
+              <>👤 Misafir • Giriş Yap</>
+            )}
+          </div>
+          <div className="topbar-chip" title="Altın">
+            <span className="coin">●</span> {profile.gold.toLocaleString('tr-TR')}
+          </div>
+          <div className="topbar-chip" title="Puan (Elo)">
+            <span className="rating-icon">♞</span> {profile.rating}
+          </div>
+        </div>
+      )}
+
+      {/* GİRİŞ / KAYIT */}
+      {screen === 'auth' && (
+        <AuthScreen
+          mod={acctMod}
+          modError={acctModError}
+          canGoBack={authBack}
+          onBack={goMenu}
+          onGuest={playAsGuest}
+          guestHasProgress={guestHasProgress}
+          beforeRegister={() => {
+            registeringRef.current = true;
+          }}
+          afterRegisterFailed={() => {
+            registeringRef.current = false;
+          }}
+          onRegistered={(acc, importGuest) => {
+            registeringRef.current = false;
+            activateAccount(acc, importGuest);
+            setScreen('menu');
+            showToast(`Hoş geldin ${acc.username}! Doğrulama e-postası gönderildi.`);
+          }}
+          onLoggedIn={(acc) => {
+            if (accountRef.current?.uid !== acc.uid) activateAccount(acc);
+            setScreen('menu');
+            showToast(`Tekrar hoş geldin ${acc.username}!`);
+          }}
+        />
+      )}
+
+      {/* HESAP */}
+      {screen === 'account' && acctMod && account && (
+        <AccountScreen
+          mod={acctMod}
+          account={account}
+          sync={sync}
+          lastSync={lastSync}
+          onBack={goMenu}
+          onSyncNow={() => cloudSaveNow()}
+          onAccountChanged={onAccountChanged}
+          onLogout={doLogout}
+          toast={showToast}
+        />
+      )}
+
+      {/* ANA MENÜ */}
+      {screen === 'menu' && (
+        <div className="menu-wrap">
+          <div className="menu-panel">
+            <div className="menu-logo">
+              <div className="menu-logo-crown">♔</div>
+              <div className="menu-logo-title">Wizard Chess</div>
+              <div className="menu-logo-sub">Katedral Sürümü</div>
+              <div className="signature">— {AUTHOR} —</div>
+            </div>
+            <div className="menu-profile" onClick={() => openScreen('profile')}>
+              <div className="avatar-circle">{profile.name.slice(0, 1).toUpperCase()}</div>
+              <div>
+                <div className="menu-profile-name">
+                  {profile.name}{' '}
+                  {account ? <span className="badge ok">Hesap</span> : <span className="badge">Misafir</span>}
+                </div>
+                <div className="menu-profile-meta">
+                  {profile.rating} puan • {profile.wins}G {profile.draws}B {profile.losses}M
+                </div>
+              </div>
+            </div>
+            <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
+              <span className="menu-btn-icon">⚔</span> Oyna
+              <span className="menu-btn-sub">Botlara karşı</span>
+            </button>
+            <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
+              <span className="menu-btn-icon">◆</span> Mağaza
+              <span className="menu-btn-sub">Taş ve tahta skinleri</span>
+            </button>
+            <button className="menu-btn" id="btn-menu-profile" onClick={() => openScreen('profile')}>
+              <span className="menu-btn-icon">♛</span> Profil
+              <span className="menu-btn-sub">İstatistikler</span>
+            </button>
+            <button className="menu-btn" id="btn-menu-multiplayer" onClick={() => openScreen('multiplayer')}>
+              <span className="menu-btn-icon">⚇</span> Çok Oyunculu
+              <span className="menu-btn-sub">Oda kodu ile online</span>
+            </button>
+            <button
+              className="menu-btn"
+              id="btn-menu-account"
+              onClick={() => openScreen(account ? 'account' : 'auth')}
+            >
+              <span className="menu-btn-icon">👤</span> {account ? 'Hesabım' : 'Giriş Yap / Kayıt Ol'}
+              <span className="menu-btn-sub">
+                {account ? 'Bulutta kayıtlı' : 'Bulutta kayıt'}
+              </span>
+            </button>
+            <button className="menu-btn" id="btn-menu-settings" onClick={() => openScreen('settings')}>
+              <span className="menu-btn-icon">⚙</span> Ayarlar
+            </button>
+            <button className="menu-btn" id="btn-menu-about" onClick={() => openScreen('about')}>
+              <span className="menu-btn-icon">✦</span> Hakkında
+              <span className="menu-btn-sub">Yapımcı ve sürüm</span>
+            </button>
+            <button className="menu-btn ghost" id="btn-menu-quit" onClick={() => window.close()}>
+              Çıkış
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(screen === 'menu' || screen === 'auth') && (
+        <button className="corner-seal" title={`${AUTHOR} — Hakkında`} onClick={() => openScreen('about')}>
+          <BerkSeal size={74} />
+          <span>
+            v{APP_VERSION} • {AUTHOR}
+          </span>
+        </button>
+      )}
+
+      {/* HAKKINDA */}
+      {screen === 'about' && (
+        <div className="page narrow about-page">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Hakkında</h1>
+          </div>
+          <div className="card about-card">
+            <BerkSeal size={150} spin />
+            <h2>Wizard Chess 3D</h2>
+            <div className="about-sub">Katedral Sürümü • v{APP_VERSION}</div>
+            <div className="about-author">
+              Tasarım, geliştirme ve yapımcı
+              <b>{AUTHOR}</b>
+            </div>
+            <p>
+              Bu oyun, Google AI Studio'da başlayan Wizard Chess 3D prototipinin {AUTHOR} tarafından
+              geliştirilip genişletilmiş sürümüdür. Eklenenler: masaüstü uygulama, ana menü, 6 kademeli satranç motoru, altın ve Elo sistemi, mağaza ve
+              tematik skinler, hesap sistemi ve online çok oyunculu.
+            </p>
+            <div className="about-grid">
+              <div>
+                <b>Satranç motoru</b>
+                <span>Kendi alfa-beta motoru, 400–2400 Elo arası 6 bot</span>
+              </div>
+              <div>
+                <b>Online</b>
+                <span>Oda kodu ile arkadaşınla oyna, hesapla her bilgisayarda devam et</span>
+              </div>
+              <div>
+                <b>Temalar</b>
+                <span>Mısır, Viking, Japon ve Maya setleri</span>
+              </div>
+              <div>
+                <b>Kullanılan açık kaynaklar</b>
+                <span>Three.js, React, Electron, Firebase</span>
+              </div>
+            </div>
+            <div className="about-foot">© {new Date().getFullYear()} {AUTHOR}. Tüm hakları saklıdır.</div>
+          </div>
+        </div>
+      )}
+
+      {/* BOT SEÇİMİ */}
+      {screen === 'bots' && (
+        <div className="page">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Rakibini Seç</h1>
+          </div>
+          <div className="bots-layout">
+            <div className="bot-grid">
+              {BOTS.map((b) => {
+                const rec = profile.bots[b.id];
+                return (
+                  <button
+                    key={b.id}
+                    className={`bot-card ${bot.id === b.id ? 'selected' : ''}`}
+                    style={{ ['--bot-color' as string]: b.color }}
+                    onClick={() => {
+                      play('click');
+                      setBot(b);
+                    }}
+                    onDoubleClick={() => startGame(b)}
+                  >
+                    <div className="bot-avatar">{b.avatar}</div>
+                    <div className="bot-name">{b.name}</div>
+                    <div className="bot-elo">{b.elo}</div>
+                    {rec && rec.wins > 0 && <div className="bot-beaten">✓ Yenildi</div>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bot-detail" style={{ ['--bot-color' as string]: bot.color }}>
+              <div className="bot-detail-avatar">{bot.avatar}</div>
+              <div className="bot-detail-name">{bot.name}</div>
+              <div className="bot-detail-title">
+                {bot.title} • {bot.elo} Elo
+              </div>
+              <div className="bot-quote">“{bot.quote}”</div>
+              <div className="bot-desc">{bot.description}</div>
+              <div className="bot-reward">
+                Galibiyet ödülü: <b>{bot.reward}</b> altın
+                {!(botRecord && botRecord.wins > 0) && <span className="first-win"> • İlk galibiyet ×2</span>}
+              </div>
+              {botRecord && (
+                <div className="bot-record">
+                  Aranızdaki skor: {botRecord.wins}G {botRecord.draws}B {botRecord.losses}M
+                </div>
+              )}
+              <div className="color-pick" id="btn-side-toggle">
+                {(['w', 'random', 'b'] as const).map((c) => (
+                  <button
+                    key={c}
+                    className={`color-opt ${colorChoice === c ? 'active' : ''}`}
+                    onClick={() => {
+                      play('click');
+                      setColorChoice(c);
+                    }}
+                  >
+                    <span className={`color-swatch ${c}`}>{c === 'random' ? '?' : c === 'w' ? '♔' : '♚'}</span>
+                    {c === 'w' ? 'Beyaz' : c === 'b' ? 'Siyah' : 'Rastgele'}
+                  </button>
+                ))}
+              </div>
+              <button className="play-btn" id="btn-start-game" onClick={() => startGame()}>
+                Oyna
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MAĞAZA */}
+      {screen === 'shop' && (
+        <div className="page shop-page">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Mağaza</h1>
+            <div className="tabs">
+              <button id="shop-tab-themes" className={shopTab === 'themes' ? 'active' : ''} onClick={() => setShopTab('themes')}>
+                Temalar
+              </button>
+              <button className={shopTab === 'pieces' ? 'active' : ''} onClick={() => setShopTab('pieces')}>
+                Taş Setleri
+              </button>
+              <button className={shopTab === 'boards' ? 'active' : ''} onClick={() => setShopTab('boards')}>
+                Tahtalar
+              </button>
+            </div>
+          </div>
+          <div className="shop-hint">
+            Bir skinin üzerine gelince arkadaki tahtada önizlemesini görürsün. Altın, botlara karşı maç kazanarak toplanır.
+          </div>
+          {shopTab === 'themes' && (
+            <div className="theme-grid">
+              {THEMES.map((t) => {
+                const info = bundleInfo(t);
+                const equippedBoth = profile.equippedPieces === t.pieces && profile.equippedBoards === t.board;
+                return (
+                  <div
+                    key={t.id}
+                    className={`theme-card ${equippedBoth ? 'equipped' : ''}`}
+                    style={{ ['--accent' as string]: t.accent }}
+                    onMouseEnter={() => applyEquipped(profile, t.pieces, t.board)}
+                    onMouseLeave={() => applyEquipped(profileRef.current)}
+                  >
+                    <div className="theme-art">
+                      <img src={boardThumbnail(t.id) || ''} alt="" />
+                      <span className="sw-piece themed" style={{ backgroundImage: info.piece.swatch?.[0] }}>
+                        ♚
+                      </span>
+                      <span className="sw-piece themed" style={{ backgroundImage: info.piece.swatch?.[1] }}>
+                        ♛
+                      </span>
+                      <div className="theme-icon">{t.icon}</div>
+                    </div>
+                    <div className="theme-body">
+                      <div className="theme-name">
+                        {t.name} <small>{t.title}</small>
+                      </div>
+                      <p>{t.description}</p>
+                      <div className="theme-parts">
+                        <span className={info.needPiece ? '' : 'have'}>♟ {info.piece.name}</span>
+                        <span className={info.needBoard ? '' : 'have'}>▦ {info.board.name}</span>
+                      </div>
+                      {equippedBoth ? (
+                        <button className="shop-btn equipped" disabled>
+                          Kuşanıldı
+                        </button>
+                      ) : info.owned ? (
+                        <button className="shop-btn" onClick={() => equipTheme(t)}>
+                          Temayı Kuşan
+                        </button>
+                      ) : (
+                        <button
+                          id={`buy-theme-${t.id}`}
+                          className={`shop-btn buy ${profile.gold < info.price ? 'cant' : ''}`}
+                          onClick={() => buyTheme(t)}
+                        >
+                          {info.both && <s className="old-price">{info.full}</s>}
+                          <span className="coin">●</span> {info.price}
+                          {info.both && <em className="discount">-%{Math.round(THEME_BUNDLE_DISCOUNT * 100)}</em>}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {shopTab !== 'themes' && (
+          <div className="shop-grid">
+            {(shopTab === 'pieces' ? PIECE_SKINS : BOARD_SKINS).map((s) => {
+              const owned = shopTab === 'pieces' ? profile.ownedPieces.includes(s.id) : profile.ownedBoards.includes(s.id);
+              const equipped = shopTab === 'pieces' ? profile.equippedPieces === s.id : profile.equippedBoards === s.id;
+              const a = 'white' in s ? s.white.color : s.light.color;
+              const b = 'black' in s ? s.black.color : s.dark.color;
+              const c = 'trim' in s ? s.trim.color : a;
+              return (
+                <div
+                  key={s.id}
+                  className={`shop-card rarity-${s.rarity} ${equipped ? 'equipped' : ''}`}
+                  onMouseEnter={() =>
+                    shopTab === 'pieces' ? applyEquipped(profile, s.id) : applyEquipped(profile, undefined, s.id)
+                  }
+                  onMouseLeave={() => applyEquipped(profileRef.current)}
+                >
+                  <div className="shop-swatch">
+                    {'swatch' in s && s.swatch ? (
+                      <>
+                        <span className="sw-piece themed" style={{ backgroundImage: s.swatch[0] }}>
+                          ♛
+                        </span>
+                        <span className="sw-piece themed" style={{ backgroundImage: s.swatch[1] }}>
+                          ♛
+                        </span>
+                      </>
+                    ) : 'theme' in s && s.theme && shopTab === 'boards' ? (
+                      <img className="sw-board-img" src={boardThumbnail(s.theme) || ''} alt="" />
+                    ) : shopTab === 'pieces' ? (
+                      <>
+                        <span className="sw-piece" style={{ color: a, textShadow: `0 0 12px ${c}` }}>
+                          ♛
+                        </span>
+                        <span className="sw-piece" style={{ color: b, textShadow: `0 0 12px ${c}` }}>
+                          ♛
+                        </span>
+                      </>
+                    ) : (
+                      <div className="sw-board">
+                        {Array.from({ length: 16 }).map((_, i) => (
+                          <span key={i} style={{ background: (Math.floor(i / 4) + i) % 2 === 0 ? a : b }} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="shop-name">{s.name}</div>
+                  <div className="shop-rarity">{s.rarity}</div>
+                  {equipped ? (
+                    <button className="shop-btn equipped" disabled>
+                      Kuşanıldı
+                    </button>
+                  ) : owned ? (
+                    <button className="shop-btn" onClick={() => equip(shopTab as 'pieces' | 'boards', s.id)}>
+                      Kuşan
+                    </button>
+                  ) : (
+                    <button
+                      className={`shop-btn buy ${profile.gold < s.price ? 'cant' : ''}`}
+                      onClick={() => buy(shopTab as 'pieces' | 'boards', s.id, s.price)}
+                    >
+                      <span className="coin">●</span> {s.price}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          )}
+        </div>
+      )}
+
+      {/* PROFİL */}
+      {screen === 'profile' && (
+        <div className="page narrow">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Profil</h1>
+          </div>
+          <div className="card">
+            {account ? (
+              <div className="field">
+                <span>Kullanıcı adı</span>
+                <div className="readonly-row">
+                  <b>{account.username}</b>
+                  <button className="small-btn" onClick={() => openScreen('account')}>
+                    Hesaptan değiştir
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <label className="field">
+              <span>Oyuncu adı (misafir)</span>
+              <input
+                value={profile.name}
+                maxLength={18}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  updateProfile((p) => ({ ...p, name: v }));
+                }}
+                onBlur={() => updateProfile((p) => ({ ...p, name: p.name.trim() || 'Oyuncu' }))}
+              />
+            </label>
+            )}
+            <div className="stat-grid">
+              <div className="stat">
+                <b>{profile.rating}</b>
+                <span>Puan</span>
+              </div>
+              <div className="stat">
+                <b>{profile.peakRating}</b>
+                <span>En yüksek</span>
+              </div>
+              <div className="stat">
+                <b>{profile.games}</b>
+                <span>Maç</span>
+              </div>
+              <div className="stat">
+                <b>%{winRate}</b>
+                <span>Kazanma</span>
+              </div>
+              <div className="stat">
+                <b>{profile.wins}</b>
+                <span>Galibiyet</span>
+              </div>
+              <div className="stat">
+                <b>{profile.draws}</b>
+                <span>Beraberlik</span>
+              </div>
+              <div className="stat">
+                <b>{profile.losses}</b>
+                <span>Mağlubiyet</span>
+              </div>
+              <div className="stat">
+                <b>{profile.gold}</b>
+                <span>Altın</span>
+              </div>
+            </div>
+            <h3>Botlara karşı</h3>
+            <table className="bot-table">
+              <tbody>
+                {BOTS.map((b) => {
+                  const r = profile.bots[b.id] || { wins: 0, draws: 0, losses: 0 };
+                  return (
+                    <tr key={b.id}>
+                      <td>
+                        {b.avatar} {b.name}
+                      </td>
+                      <td>{b.elo}</td>
+                      <td className="w">{r.wins}G</td>
+                      <td>{r.draws}B</td>
+                      <td className="l">{r.losses}M</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* AYARLAR */}
+      {screen === 'settings' && (
+        <div className="page narrow">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Ayarlar</h1>
+          </div>
+          <div className="card">
+            <label className="toggle-row">
+              <span>Ses efektleri</span>
+              <input type="checkbox" checked={profile.settings.sound} onChange={(e) => setSetting('sound', e.target.checked)} />
+            </label>
+            <label className="toggle-row">
+              <span>Ses düzeyi</span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={profile.settings.volume}
+                onChange={(e) => setSetting('volume', Number(e.target.value))}
+                onMouseUp={() => play('move')}
+              />
+            </label>
+            <label className="toggle-row">
+              <span>
+                Sinematik taş alma animasyonları
+                <small>Kapalıyken taş alma hamleleri hızlı oynanır</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={profile.settings.cinematic}
+                onChange={(e) => setSetting('cinematic', e.target.checked)}
+              />
+            </label>
+            <div className="toggle-row">
+              <span>Tam ekran (F11)</span>
+              <button
+                className="small-btn"
+                onClick={() => {
+                  if (document.fullscreenElement) document.exitFullscreen();
+                  else document.documentElement.requestFullscreen().catch(() => {});
+                }}
+              >
+                Değiştir
+              </button>
+            </div>
+            <div className="toggle-row danger">
+              <span>
+                İlerlemeyi sıfırla
+                <small>Altın, puan, skinler ve istatistikler silinir</small>
+              </span>
+              {confirmReset ? (
+                <span className="confirm-inline">
+                  <button
+                    className="small-btn danger"
+                    onClick={() => {
+                      const fresh = { ...defaultProfile(), name: account ? account.username : 'Oyuncu' };
+                      updateProfile(() => fresh);
+                      applyEquipped(fresh);
+                      setConfirmReset(false);
+                      showToast('İlerleme sıfırlandı');
+                    }}
+                  >
+                    Evet, sıfırla
+                  </button>
+                  <button className="small-btn" onClick={() => setConfirmReset(false)}>
+                    Vazgeç
+                  </button>
+                </span>
+              ) : (
+                <button className="small-btn" onClick={() => setConfirmReset(true)}>
+                  Sıfırla
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ÇOK OYUNCULU (ONLINE, ODA KODU) */}
+      {screen === 'multiplayer' && (
+        <div className="page narrow">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Çok Oyunculu</h1>
+          </div>
+          {mpView === 'waiting' ? (
+            <div className="card center">
+              <div className="mp-label">Oda kodun</div>
+              <div className="room-code" id="room-code-display">
+                {mpCode}
+              </div>
+              <button
+                className="small-btn"
+                onClick={() => {
+                  navigator.clipboard?.writeText(mpCode).catch(() => {});
+                  showToast('Oda kodu kopyalandı');
+                }}
+              >
+                Kodu kopyala
+              </button>
+              <p>Bu kodu arkadaşına gönder. O, Çok Oyunculu &gt; Odaya Katıl ekranına kodu yazınca maç başlar.</p>
+              <div className="waiting-dots">
+                Rakip bekleniyor
+                <span className="thinking-dots" style={{ ['--bot-color' as string]: '#4ea8de' }}>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+              <button className="modal-btn ghost" onClick={cancelWaiting}>
+                İptal
+              </button>
+            </div>
+          ) : (
+            <div className="mp-grid">
+              <div className="card">
+                <h2>Oda Kur</h2>
+                <p>Bir oda kodu oluştur ve arkadaşına gönder.</p>
+                <div className="color-pick">
+                  {(['w', 'random', 'b'] as const).map((c) => (
+                    <button
+                      key={c}
+                      className={`color-opt ${mpColor === c ? 'active' : ''}`}
+                      onClick={() => {
+                        play('click');
+                        setMpColor(c);
+                      }}
+                    >
+                      <span className={`color-swatch ${c}`}>{c === 'random' ? '?' : c === 'w' ? '♔' : '♚'}</span>
+                      {c === 'w' ? 'Beyaz' : c === 'b' ? 'Siyah' : 'Rastgele'}
+                    </button>
+                  ))}
+                </div>
+                <button className="play-btn" id="btn-create-room" onClick={createOnlineRoom} disabled={!!mpBusy}>
+                  Oda Kur
+                </button>
+              </div>
+              <div className="card">
+                <h2>Odaya Katıl</h2>
+                <p>Arkadaşının verdiği 5 karakterlik kodu yaz.</p>
+                <input
+                  className="code-input"
+                  id="input-join-code"
+                  value={joinInput}
+                  maxLength={5}
+                  placeholder="ÖRN. K7M2Q"
+                  onChange={(e) => setJoinInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && joinInput.length === 5) joinOnlineRoom();
+                  }}
+                />
+                <button
+                  className="play-btn"
+                  id="btn-join-room"
+                  onClick={joinOnlineRoom}
+                  disabled={!!mpBusy || joinInput.length !== 5}
+                >
+                  Katıl
+                </button>
+              </div>
+              <div className="mp-status">
+                {mpBusy && <span>{mpBusy}</span>}
+                {mpError && <span className="mp-error">{mpError}</span>}
+                {!mpBusy && !mpError && <span>Online maç için internet bağlantısı gerekir. Bot maçları internetsiz çalışır.</span>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* OYUN İÇİ ARAYÜZ: motor bu öğeleri kimlikleriyle bulduğu için hep sayfada durur */}
+      <div className={`game-hud ${screen === 'game' ? 'visible' : ''}`}>
+        <button
+          type="button"
+          className="hud-btn mobile-only-restore-ui"
+          id="btn-mobile-show-ui"
+          onClick={() => api().toggleUI?.(false)}
+          title="Arayüzü göster"
+        >
+          Arayüzü göster
+        </button>
+
+        <div id="hud-top">
+          <div className="hud-group" id="hud-left">
+            <div className="status-pill" id="status-pill">
+              <span className="turn-dot" id="turn-dot"></span>
+              <span id="turn-text">Beyaz oynuyor</span>
+              <span className="mode-badge" id="mode-badge">
+                Beyaz taşlar
+              </span>
+            </div>
+          </div>
+          <div className="hud-group" id="hud-right">
+            <button className="hud-btn active" id="btn-cam-player" title="Oyuncu kamerası (tekrar tıkla: taraf değiştir)">
+              Oyuncu
+            </button>
+            <button className="hud-btn" id="btn-cam-top" title="Kuşbakışı">
+              Üstten
+            </button>
+            <button className="hud-btn" id="btn-cam-side" title="Yandan">
+              Yandan
+            </button>
+            <button className="hud-btn" id="btn-cam-wide" title="Geniş katedral görünümü">
+              Katedral
+            </button>
+            <button className="hud-btn" id="btn-hide-ui" title="Arayüzü gizle (H)">
+              Arayüzü gizle [H]
+            </button>
+          </div>
+        </div>
+
+        {/* Sağ panel: oyuncu kartları ve hamleler */}
+        <aside className="side-panel">
+          <div className={`player-card opponent ${thinking ? 'thinking' : ''}`} style={{ ['--bot-color' as string]: bot.color }}>
+            <div className="pc-avatar">{bot.avatar}</div>
+            <div className="pc-info">
+              <div className="pc-name">
+                {bot.name} <span className="pc-elo">({bot.elo})</span>
+                {thinking && (
+                  <span className="thinking-dots">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+              </div>
+              <div className="pc-captured">
+                {capturedBy[oppColor].map((t, i) => (
+                  <span key={i} className={`cap-piece ${playerColor}`}>
+                    {PIECE_GLYPH[t]}
+                  </span>
+                ))}
+                {diffPlayer < 0 && <span className="mat-diff">+{-diffPlayer}</span>}
+              </div>
+            </div>
+            <div className={`pc-color ${oppColor}`} />
+          </div>
+
+          <div className="move-list" ref={moveListRef}>
+            {moveRows.length === 0 && <div className="move-empty">Hamleler burada listelenecek</div>}
+            {moveRows.map((r, i) => (
+              <div className={`move-row ${i % 2 ? 'odd' : ''}`} key={r.n}>
+                <span className="mv-n">{r.n}.</span>
+                <span className={`mv ${i * 2 === moves.length - 1 ? 'last' : ''}`}>{r.w ? figurine(r.w) : ''}</span>
+                <span className={`mv ${i * 2 + 1 === moves.length - 1 ? 'last' : ''}`}>{r.b ? figurine(r.b) : ''}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="action-row">
+            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline}>
+              <span>💡</span>İpucu
+            </button>
+            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline}>
+              <span>↶</span>Geri Al
+            </button>
+            <button
+              className="act-btn danger"
+              id="btn-resign"
+              onClick={() => setConfirmResign(true)}
+              title="Teslim ol"
+              disabled={!!result}
+            >
+              <span>⚑</span>Teslim
+            </button>
+            <button
+              className="act-btn"
+              id="btn-reset"
+              onClick={() => (isOnline ? undefined : startGame(bot, colorChoice))}
+              disabled={isOnline}
+              title="Aynı rakiple yeni oyun"
+            >
+              <span>⟳</span>Yeni
+            </button>
+            <button className="act-btn" id="btn-to-menu" onClick={goMenu} title="Ana menüye dön">
+              <span>☰</span>Menü
+            </button>
+          </div>
+
+          <div className="player-card me">
+            <div className="pc-avatar me">{profile.name.slice(0, 1).toUpperCase()}</div>
+            <div className="pc-info">
+              <div className="pc-name">
+                {profile.name} <span className="pc-elo">({profile.rating})</span>
+              </div>
+              <div className="pc-captured" id="captured-tray">
+                {capturedBy[playerColor].map((t, i) => (
+                  <span key={i} className={`cap-piece ${oppColor}`}>
+                    {PIECE_GLYPH[t]}
+                  </span>
+                ))}
+                {diffPlayer > 0 && <span className="mat-diff">+{diffPlayer}</span>}
+              </div>
+            </div>
+            <div className={`pc-color ${playerColor}`} />
+          </div>
+        </aside>
+
+        <div id="hud-bottom">
+          <div className="hint-pill" id="controls-hint">
+            <strong>Kontroller:</strong> Taşa tıkla, sonra hedef kareye • Sol sürükle: döndür • Sağ sürükle: kaydır • Tekerlek:
+            yakınlaş • WASD + R/F: serbest kamera • H: arayüzü gizle
+          </div>
+        </div>
+
+        {/* KALICI ŞAH UYARISI: şah durumu bitene kadar ekranda kalır */}
+        {check && !result && (
+          <>
+            <div className={`check-vignette ${playerInCheck ? 'mine' : 'theirs'}`} />
+            <div key={checkFlash} className={`check-banner ${playerInCheck ? 'mine' : 'theirs'}`} role="alert">
+              <div className="check-title">ŞAH!</div>
+              <div className="check-sub">
+                {playerInCheck
+                  ? `Şahın tehdit altında! Şahı kurtaran bir hamle yapmalısın (${check.escapeMoves} geçerli hamle var).`
+                  : `Şah çektin! ${bot.name} şahını kurtarmak zorunda.`}
+              </div>
+            </div>
+          </>
+        )}
+
+        {thinking && !check && !result && <div className="thinking-pill">{bot.name} düşünüyor…</div>}
+
+        {isOnline && oppOffline !== null && !result && (
+          <div className="disconnect-pill">
+            {bot.name} adlı rakibin bağlantısı koptu. {Math.max(0, 60 - Math.floor((nowTick - oppOffline) / 1000))} sn içinde
+            dönmezse maçı kazanırsın.
+          </div>
+        )}
+        {isOnline && mpError && screen === 'game' && !result && <div className="disconnect-pill">{mpError}</div>}
+
+        {/* Teslim onayı */}
+        {confirmResign && (
+          <div className="modal-backdrop" onClick={() => setConfirmResign(false)}>
+            <div className="modal small" onClick={(e) => e.stopPropagation()}>
+              <h2>Teslim olmak istiyor musun?</h2>
+              <p>Maç mağlubiyet olarak kaydedilir ve altın kazanılmaz.</p>
+              <div className="modal-actions">
+                <button className="modal-btn danger" onClick={onResign}>
+                  Teslim Ol
+                </button>
+                <button className="modal-btn" onClick={() => setConfirmResign(false)}>
+                  Vazgeç
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Maç sonu */}
+        {showResult && result && (
+          <div className="modal-backdrop">
+            <div className={`modal result ${result.outcome}`}>
+              <div className="result-crown">{result.outcome === 'win' ? '♔' : result.outcome === 'loss' ? '♚' : '½'}</div>
+              <h2>{result.outcome === 'win' ? 'Kazandın!' : result.outcome === 'loss' ? 'Kaybettin' : 'Berabere'}</h2>
+              <div className="result-reason">
+                {REASON_TEXT[result.reason] || result.reason} • {bot.name} ({bot.elo})
+              </div>
+              <div className="result-stats">
+                <div className="rs">
+                  <span>Puan</span>
+                  <b>
+                    {result.newRating}{' '}
+                    <em className={result.ratingDelta >= 0 ? 'up' : 'down'}>
+                      {result.ratingDelta >= 0 ? '+' : ''}
+                      {result.ratingDelta}
+                    </em>
+                  </b>
+                </div>
+                <div className="rs">
+                  <span>Altın</span>
+                  <b className="gold">
+                    <span className="coin">●</span> +{goldAnim}
+                  </b>
+                </div>
+                <div className="rs">
+                  <span>Hamle</span>
+                  <b>{Math.ceil(moves.length / 2)}</b>
+                </div>
+              </div>
+              {result.firstWin && <div className="result-note">İlk galibiyet bonusu: ödül ×2!</div>}
+              {result.assisted && result.outcome !== 'loss' && (
+                <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
+              )}
+              <div className="modal-actions">
+                {isOnline ? (
+                  <button
+                    className="modal-btn primary"
+                    onClick={() => {
+                      goMenu();
+                      setScreen('multiplayer');
+                    }}
+                  >
+                    Yeni Oda
+                  </button>
+                ) : (
+                  <button className="modal-btn primary" onClick={() => startGame(bot, colorChoice)}>
+                    Rövanş
+                  </button>
+                )}
+                <button
+                  className="modal-btn"
+                  onClick={() => {
+                    goMenu();
+                    setScreen('bots');
+                  }}
+                >
+                  {isOnline ? 'Bota Karşı Oyna' : 'Başka Rakip'}
+                </button>
+                <button className="modal-btn" onClick={() => setShowResult(false)}>
+                  Tahtayı İncele
+                </button>
+                <button className="modal-btn ghost" onClick={goMenu}>
+                  Ana Menü
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {result && !showResult && (
+          <button className="reopen-result" onClick={() => setShowResult(true)}>
+            Maç sonucu
+          </button>
+        )}
+      </div>
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

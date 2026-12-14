@@ -1,0 +1,76 @@
+{
+  "name": "wizard-chess-3d",
+  "private": true,
+  "version": "1.5.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build --base=./",
+    "lint": "tsc --noEmit",
+    "test": "node --test test/applet.test.mjs",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "firebase": "^13.5.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "three": "^0.170.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0"
+  },
+  "productName": "Wizard Chess 3D",
+  "description": "Wizard Chess 3D - Berk Elmalı imzalı masaüstü satranç oyunu",
+  "author": {
+    "name": "Berk Elmalı"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.berkelmali.wizardchess",
+    "productName": "Wizard Chess 3D",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Wizard Chess 3D",
+      "artifactName": "WizardChess3D-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "WizardChess3D-Portable-${version}.exe"
+    },
+    "copyright": "© 2026 Berk Elmalı"
+  }
+}
