@@ -1,0 +1,906 @@
+// =============================================================================
+// Wizard Chess – Yerel satranç motoru (API anahtarı / internet gerektirmez)
+// 0x88 tahta, alfa-beta (PVS), iteratif derinleştirme, sessizlik araması,
+// transpozisyon tablosu, null-move ve geç hamle azaltma (LMR).
+// Kurallar oyunun 3D motoruyla aynıdır: rok var, piyon otomatik vezir olur,
+// geçerken alma (en passant) yok.
+// =============================================================================
+
+export const PAWN = 1, KNIGHT = 2, BISHOP = 3, ROOK = 4, QUEEN = 5, KING = 6;
+export const WHITE = 0, BLACK = 8;
+const TYPE_NAMES = [null, 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
+const TYPE_IDS = { pawn: PAWN, knight: KNIGHT, bishop: BISHOP, rook: ROOK, queen: QUEEN, king: KING };
+const SAN_LETTER = ['', '', 'N', 'B', 'R', 'Q', 'K'];
+const FILES = 'abcdefgh';
+
+const KNIGHT_OFFS = [-33, -31, -18, -14, 14, 18, 31, 33];
+const KING_OFFS = [-17, -16, -15, -1, 1, 15, 16, 17];
+const BISHOP_DIRS = [-17, -15, 15, 17];
+const ROOK_DIRS = [-16, -1, 1, 16];
+
+const CR_WK = 1, CR_WQ = 2, CR_BK = 4, CR_BQ = 8;
+
+const MATE = 30000;
+const INF = 32000;
+
+// -----------------------------------------------------------------------------
+// Değerlendirme tabloları (beyaz bakış açısı, indeks = satır*8+sütun, satır 0 = 8. yatay)
+// -----------------------------------------------------------------------------
+const VAL_MG = [0, 82, 337, 365, 477, 1025, 0];
+const VAL_EG = [0, 94, 281, 297, 512, 936, 0];
+const PHASE_W = [0, 0, 1, 1, 2, 4, 0];
+
+const PST_MG = [
+  null,
+  [ // pawn
+    0, 0, 0, 0, 0, 0, 0, 0,
+    98, 134, 61, 95, 68, 126, 34, -11,
+    -6, 7, 26, 31, 65, 56, 25, -20,
+    -14, 13, 6, 21, 23, 12, 17, -23,
+    -27, -2, -5, 12, 17, 6, 10, -25,
+    -26, -4, -4, -10, 3, 3, 33, -12,
+    -35, -1, -20, -23, -15, 24, 38, -22,
+    0, 0, 0, 0, 0, 0, 0, 0],
+  [ // knight
+    -167, -89, -34, -49, 61, -97, -15, -107,
+    -73, -41, 72, 36, 23, 62, 7, -17,
+    -47, 60, 37, 65, 84, 129, 73, 44,
+    -9, 17, 19, 53, 37, 69, 18, 22,
+    -13, 4, 16, 13, 28, 19, 21, -8,
+    -23, -9, 12, 10, 19, 17, 25, -16,
+    -29, -53, -12, -3, -1, 18, -14, -19,
+    -105, -21, -58, -33, -17, -28, -19, -23],
+  [ // bishop
+    -29, 4, -82, -37, -25, -42, 7, -8,
+    -26, 16, -18, -13, 30, 59, 18, -47,
+    -16, 37, 43, 40, 35, 50, 37, -2,
+    -4, 5, 19, 50, 37, 37, 7, -2,
+    -6, 13, 13, 26, 34, 12, 10, 4,
+    0, 15, 15, 15, 14, 27, 18, 10,
+    4, 15, 16, 0, 7, 21, 33, 1,
+    -33, -3, -14, -21, -13, -12, -39, -21],
+  [ // rook
+    32, 42, 32, 51, 63, 9, 31, 43,
+    27, 32, 58, 62, 80, 67, 26, 44,
+    -5, 19, 26, 36, 17, 45, 61, 16,
+    -24, -11, 7, 26, 24, 35, -8, -20,
+    -36, -26, -12, -1, 9, -7, 6, -23,
+    -45, -25, -16, -17, 3, 0, -5, -33,
+    -44, -16, -20, -9, -1, 11, -6, -71,
+    -19, -13, 1, 17, 16, 7, -37, -26],
+  [ // queen
+    -28, 0, 29, 12, 59, 44, 43, 45,
+    -24, -39, -5, 1, -16, 57, 28, 54,
+    -13, -17, 7, 8, 29, 56, 47, 57,
+    -27, -27, -16, -16, -1, 17, -2, 1,
+    -9, -26, -9, -10, -2, -4, 3, -3,
+    -14, 2, -11, -2, -5, 2, 14, 5,
+    -35, -8, 11, 2, 8, 15, -3, 1,
+    -1, -18, -9, 10, -15, -25, -31, -50],
+  [ // king
+    -65, 23, 16, -15, -56, -34, 2, 13,
+    29, -1, -20, -7, -8, -4, -38, -29,
+    -9, 24, 2, -16, -20, 6, 22, -22,
+    -17, -20, -12, -27, -30, -25, -14, -36,
+    -49, -1, -27, -39, -46, -44, -33, -51,
+    -14, -14, -22, -46, -44, -30, -15, -27,
+    1, 7, -8, -64, -43, -16, 9, 8,
+    -15, 36, 12, -54, 8, -28, 24, 14]
+];
+
+const PST_EG = [
+  null,
+  [ // pawn
+    0, 0, 0, 0, 0, 0, 0, 0,
+    178, 173, 158, 134, 147, 132, 165, 187,
+    94, 100, 85, 67, 56, 53, 82, 84,
+    32, 24, 13, 5, -2, 4, 17, 17,
+    13, 9, -3, -7, -7, -8, 3, -1,
+    4, 7, -6, 1, 0, -5, -1, -8,
+    13, 8, 8, 10, 13, 0, 2, -7,
+    0, 0, 0, 0, 0, 0, 0, 0],
+  [ // knight
+    -58, -38, -13, -28, -31, -27, -63, -99,
+    -25, -8, -25, -2, -9, -25, -24, -52,
+    -24, -20, 10, 9, -1, -9, -19, -41,
+    -17, 3, 22, 22, 22, 11, 8, -18,
+    -18, -6, 16, 25, 16, 17, 4, -18,
+    -23, -3, -1, 15, 10, -3, -20, -22,
+    -42, -20, -10, -5, -2, -20, -23, -44,
+    -29, -51, -23, -15, -22, -18, -50, -64],
+  [ // bishop
+    -14, -21, -11, -8, -7, -9, -17, -24,
+    -8, -4, 7, -12, -3, -13, -4, -14,
+    2, -8, 0, -1, -2, 6, 0, 4,
+    -3, 9, 12, 9, 14, 10, 3, 2,
+    -6, 3, 13, 19, 7, 10, -3, -9,
+    -12, -3, 8, 10, 13, 3, -7, -15,
+    -14, -18, -7, -1, 4, -9, -15, -27,
+    -23, -9, -23, -5, -9, -16, -5, -17],
+  [ // rook
+    13, 10, 18, 15, 12, 12, 8, 5,
+    11, 13, 13, 11, -3, 3, 8, 3,
+    7, 7, 7, 5, 4, -3, -5, -3,
+    4, 3, 13, 1, 2, 1, -1, 2,
+    3, 5, 8, 4, -5, -6, -8, -11,
+    -4, 0, -5, -1, -7, -12, -8, -16,
+    -6, -6, 0, 2, -9, -9, -11, -3,
+    -9, 2, 3, -1, -5, -13, 4, -20],
+  [ // queen
+    -9, 22, 22, 27, 27, 19, 10, 20,
+    -17, 20, 32, 41, 58, 25, 30, 0,
+    -20, 6, 9, 49, 47, 35, 19, 9,
+    3, 22, 24, 45, 57, 40, 57, 36,
+    -18, 28, 19, 47, 31, 34, 39, 23,
+    -16, -27, 15, 6, 9, 17, 10, 5,
+    -22, -23, -30, -16, -16, -23, -36, -32,
+    -33, -28, -22, -43, -5, -32, -20, -41],
+  [ // king
+    -74, -35, -18, -18, -11, 15, 4, -17,
+    -12, 17, 14, 17, 17, 38, 23, 11,
+    10, 17, 23, 15, 20, 45, 44, 13,
+    -8, 22, 24, 27, 26, 33, 26, 3,
+    -18, -4, 21, 24, 27, 23, 9, -11,
+    -19, -3, 11, 21, 23, 16, 7, -9,
+    -27, -11, 4, 13, 14, 4, -5, -17,
+    -53, -34, -21, -11, -28, -14, -24, -43]
+];
+
+// Önceden hesaplanmış [renk][tip][0x88 kare] -> mg / eg puanı (malzeme dahil)
+const MG = [[], []];
+const EG = [[], []];
+for (let side = 0; side < 2; side++) {
+  for (let t = 1; t <= 6; t++) {
+    MG[side][t] = new Int16Array(128);
+    EG[side][t] = new Int16Array(128);
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const idx = side === 0 ? r * 8 + c : (7 - r) * 8 + c;
+        MG[side][t][r * 16 + c] = VAL_MG[t] + PST_MG[t][idx];
+        EG[side][t][r * 16 + c] = VAL_EG[t] + PST_EG[t][idx];
+      }
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Zobrist anahtarları (deterministik 32-bit, iki bağımsız anahtar)
+// -----------------------------------------------------------------------------
+let seed = 0x9e3779b9;
+function rnd32() {
+  seed ^= seed << 13; seed >>>= 0;
+  seed ^= seed >>> 17;
+  seed ^= seed << 5; seed >>>= 0;
+  return seed | 0;
+}
+const ZP1 = [], ZP2 = [];
+for (let p = 0; p < 16; p++) {
+  ZP1.push(new Int32Array(128));
+  ZP2.push(new Int32Array(128));
+  for (let s = 0; s < 128; s++) { ZP1[p][s] = rnd32(); ZP2[p][s] = rnd32(); }
+}
+const ZC1 = new Int32Array(16), ZC2 = new Int32Array(16);
+for (let i = 0; i < 16; i++) { ZC1[i] = rnd32(); ZC2[i] = rnd32(); }
+const ZS1 = rnd32(), ZS2 = rnd32();
+
+// -----------------------------------------------------------------------------
+// Pozisyon
+// -----------------------------------------------------------------------------
+export class Position {
+  constructor() {
+    this.b = new Int8Array(128);
+    this.side = WHITE;
+    this.castle = 0;
+    this.kings = [0, 0];
+    this.h1 = 0; this.h2 = 0;
+    this.stack = [];
+    this.hist1 = [];
+    this.hist2 = [];
+  }
+
+  static fromCells(cells, turn) {
+    const p = new Position();
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const cell = cells[r][c];
+        if (!cell) continue;
+        const t = TYPE_IDS[cell.type];
+        const col = cell.color === 'w' ? WHITE : BLACK;
+        const sq = r * 16 + c;
+        p.b[sq] = col | t;
+        if (t === KING) p.kings[col ? 1 : 0] = sq;
+      }
+    }
+    const moved = (r, c) => Boolean(cells[r][c] && cells[r][c].hasMoved);
+    const is = (r, c, type, color) => cells[r][c] && cells[r][c].type === type && cells[r][c].color === color;
+    if (is(7, 4, 'king', 'w') && !moved(7, 4)) {
+      if (is(7, 7, 'rook', 'w') && !moved(7, 7)) p.castle |= CR_WK;
+      if (is(7, 0, 'rook', 'w') && !moved(7, 0)) p.castle |= CR_WQ;
+    }
+    if (is(0, 4, 'king', 'b') && !moved(0, 4)) {
+      if (is(0, 7, 'rook', 'b') && !moved(0, 7)) p.castle |= CR_BK;
+      if (is(0, 0, 'rook', 'b') && !moved(0, 0)) p.castle |= CR_BQ;
+    }
+    p.side = turn === 'b' ? BLACK : WHITE;
+    p.computeHash();
+    return p;
+  }
+
+  computeHash() {
+    let h1 = 0, h2 = 0;
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) continue;
+      const pc = this.b[sq];
+      if (pc) { h1 ^= ZP1[pc][sq]; h2 ^= ZP2[pc][sq]; }
+    }
+    h1 ^= ZC1[this.castle]; h2 ^= ZC2[this.castle];
+    if (this.side) { h1 ^= ZS1; h2 ^= ZS2; }
+    this.h1 = h1; this.h2 = h2;
+  }
+
+  key() { return `${this.h1 >>> 0}:${this.h2 >>> 0}`; }
+
+  attacked(sq, by) {
+    const b = this.b;
+    // piyonlar
+    if (by === WHITE) {
+      const a = sq + 15, c = sq + 17;
+      if (!(a & 0x88) && b[a] === (WHITE | PAWN)) return true;
+      if (!(c & 0x88) && b[c] === (WHITE | PAWN)) return true;
+    } else {
+      const a = sq - 15, c = sq - 17;
+      if (!(a & 0x88) && b[a] === (BLACK | PAWN)) return true;
+      if (!(c & 0x88) && b[c] === (BLACK | PAWN)) return true;
+    }
+    for (let i = 0; i < 8; i++) {
+      const t = sq + KNIGHT_OFFS[i];
+      if (!(t & 0x88) && b[t] === (by | KNIGHT)) return true;
+      const k = sq + KING_OFFS[i];
+      if (!(k & 0x88) && b[k] === (by | KING)) return true;
+    }
+    for (let i = 0; i < 4; i++) {
+      const d = BISHOP_DIRS[i];
+      let t = sq + d;
+      while (!(t & 0x88)) {
+        const pc = b[t];
+        if (pc) {
+          if (pc === (by | BISHOP) || pc === (by | QUEEN)) return true;
+          break;
+        }
+        t += d;
+      }
+      const d2 = ROOK_DIRS[i];
+      t = sq + d2;
+      while (!(t & 0x88)) {
+        const pc = b[t];
+        if (pc) {
+          if (pc === (by | ROOK) || pc === (by | QUEEN)) return true;
+          break;
+        }
+        t += d2;
+      }
+    }
+    return false;
+  }
+
+  inCheck(side = this.side) {
+    return this.attacked(this.kings[side ? 1 : 0], side ^ 8);
+  }
+
+  // Hamle kodlama: from | to<<7 | flags<<14  (flags: 1=rok, 2=terfi)
+  genMoves(out, capturesOnly = false) {
+    const b = this.b, us = this.side, them = us ^ 8;
+    let n = 0;
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) { sq += 7; continue; }
+      const pc = b[sq];
+      if (!pc || (pc & 8) !== us) continue;
+      const t = pc & 7;
+      if (t === PAWN) {
+        const dir = us === WHITE ? -16 : 16;
+        const startRank = us === WHITE ? 6 : 1;
+        const promoRank = us === WHITE ? 0 : 7;
+        const one = sq + dir;
+        if (!(one & 0x88) && !b[one]) {
+          const promo = (one >> 4) === promoRank;
+          if (!capturesOnly || promo) {
+            out[n++] = sq | (one << 7) | (promo ? 2 << 14 : 0);
+            if ((sq >> 4) === startRank && !promo) {
+              const two = one + dir;
+              if (!b[two] && !capturesOnly) out[n++] = sq | (two << 7);
+            }
+          }
+        }
+        for (const cd of [dir - 1, dir + 1]) {
+          const to = sq + cd;
+          if (to & 0x88) continue;
+          const tp = b[to];
+          if (tp && (tp & 8) === them) {
+            const promo = (to >> 4) === promoRank;
+            out[n++] = sq | (to << 7) | (promo ? 2 << 14 : 0);
+          }
+        }
+      } else if (t === KNIGHT || t === KING) {
+        const offs = t === KNIGHT ? KNIGHT_OFFS : KING_OFFS;
+        for (let i = 0; i < 8; i++) {
+          const to = sq + offs[i];
+          if (to & 0x88) continue;
+          const tp = b[to];
+          if (tp) {
+            if ((tp & 8) === them) out[n++] = sq | (to << 7);
+          } else if (!capturesOnly) {
+            out[n++] = sq | (to << 7);
+          }
+        }
+        if (t === KING && !capturesOnly) {
+          if (us === WHITE && sq === 0x74) {
+            if ((this.castle & CR_WK) && !b[0x75] && !b[0x76] && b[0x77] === (WHITE | ROOK) &&
+              !this.attacked(0x74, BLACK) && !this.attacked(0x75, BLACK) && !this.attacked(0x76, BLACK)) {
+              out[n++] = 0x74 | (0x76 << 7) | (1 << 14);
+            }
+            if ((this.castle & CR_WQ) && !b[0x73] && !b[0x72] && !b[0x71] && b[0x70] === (WHITE | ROOK) &&
+              !this.attacked(0x74, BLACK) && !this.attacked(0x73, BLACK) && !this.attacked(0x72, BLACK)) {
+              out[n++] = 0x74 | (0x72 << 7) | (1 << 14);
+            }
+          } else if (us === BLACK && sq === 0x04) {
+            if ((this.castle & CR_BK) && !b[0x05] && !b[0x06] && b[0x07] === (BLACK | ROOK) &&
+              !this.attacked(0x04, WHITE) && !this.attacked(0x05, WHITE) && !this.attacked(0x06, WHITE)) {
+              out[n++] = 0x04 | (0x06 << 7) | (1 << 14);
+            }
+            if ((this.castle & CR_BQ) && !b[0x03] && !b[0x02] && !b[0x01] && b[0x00] === (BLACK | ROOK) &&
+              !this.attacked(0x04, WHITE) && !this.attacked(0x03, WHITE) && !this.attacked(0x02, WHITE)) {
+              out[n++] = 0x04 | (0x02 << 7) | (1 << 14);
+            }
+          }
+        }
+      } else {
+        const dirs = t === BISHOP ? BISHOP_DIRS : t === ROOK ? ROOK_DIRS : KING_OFFS;
+        for (let i = 0; i < dirs.length; i++) {
+          const d = dirs[i];
+          let to = sq + d;
+          while (!(to & 0x88)) {
+            const tp = b[to];
+            if (tp) {
+              if ((tp & 8) === them) out[n++] = sq | (to << 7);
+              break;
+            }
+            if (!capturesOnly) out[n++] = sq | (to << 7);
+            to += d;
+          }
+        }
+      }
+    }
+    return n;
+  }
+
+  make(m) {
+    const from = m & 127, to = (m >> 7) & 127, flags = m >> 14;
+    const b = this.b;
+    const pc = b[from], cap = b[to];
+    this.stack.push(cap, this.castle, this.h1, this.h2);
+    this.hist1.push(this.h1); this.hist2.push(this.h2);
+    let h1 = this.h1 ^ ZC1[this.castle] ^ ZS1;
+    let h2 = this.h2 ^ ZC2[this.castle] ^ ZS2;
+    h1 ^= ZP1[pc][from]; h2 ^= ZP2[pc][from];
+    if (cap) { h1 ^= ZP1[cap][to]; h2 ^= ZP2[cap][to]; }
+    let placed = pc;
+    if (flags & 2) placed = (pc & 8) | QUEEN;
+    b[to] = placed; b[from] = 0;
+    h1 ^= ZP1[placed][to]; h2 ^= ZP2[placed][to];
+    if ((pc & 7) === KING) {
+      this.kings[pc & 8 ? 1 : 0] = to;
+      if (flags & 1) {
+        let rf, rt;
+        if (to === 0x76) { rf = 0x77; rt = 0x75; } else if (to === 0x72) { rf = 0x70; rt = 0x73; }
+        else if (to === 0x06) { rf = 0x07; rt = 0x05; } else { rf = 0x00; rt = 0x03; }
+        const rook = b[rf];
+        b[rt] = rook; b[rf] = 0;
+        h1 ^= ZP1[rook][rf] ^ ZP1[rook][rt];
+        h2 ^= ZP2[rook][rf] ^ ZP2[rook][rt];
+      }
+      this.castle &= pc & 8 ? ~(CR_BK | CR_BQ) : ~(CR_WK | CR_WQ);
+    }
+    if (from === 0x77 || to === 0x77) this.castle &= ~CR_WK;
+    if (from === 0x70 || to === 0x70) this.castle &= ~CR_WQ;
+    if (from === 0x07 || to === 0x07) this.castle &= ~CR_BK;
+    if (from === 0x00 || to === 0x00) this.castle &= ~CR_BQ;
+    h1 ^= ZC1[this.castle]; h2 ^= ZC2[this.castle];
+    this.side ^= 8;
+    this.h1 = h1; this.h2 = h2;
+  }
+
+  unmake(m) {
+    const from = m & 127, to = (m >> 7) & 127, flags = m >> 14;
+    const b = this.b;
+    this.h2 = this.stack.pop();
+    this.h1 = this.stack.pop();
+    this.castle = this.stack.pop();
+    const cap = this.stack.pop();
+    this.hist1.pop(); this.hist2.pop();
+    this.side ^= 8;
+    let pc = b[to];
+    if (flags & 2) pc = (pc & 8) | PAWN;
+    b[from] = pc; b[to] = cap;
+    if ((pc & 7) === KING) {
+      this.kings[pc & 8 ? 1 : 0] = from;
+      if (flags & 1) {
+        let rf, rt;
+        if (to === 0x76) { rf = 0x77; rt = 0x75; } else if (to === 0x72) { rf = 0x70; rt = 0x73; }
+        else if (to === 0x06) { rf = 0x07; rt = 0x05; } else { rf = 0x00; rt = 0x03; }
+        b[rf] = b[rt]; b[rt] = 0;
+      }
+    }
+  }
+
+  makeNull() {
+    this.stack.push(this.h1, this.h2);
+    this.hist1.push(this.h1); this.hist2.push(this.h2);
+    this.side ^= 8;
+    this.h1 ^= ZS1; this.h2 ^= ZS2;
+  }
+
+  unmakeNull() {
+    this.h2 = this.stack.pop();
+    this.h1 = this.stack.pop();
+    this.hist1.pop(); this.hist2.pop();
+    this.side ^= 8;
+  }
+
+  legalMoves() {
+    const buf = new Int32Array(256);
+    const n = this.genMoves(buf);
+    const res = [];
+    for (let i = 0; i < n; i++) {
+      const m = buf[i];
+      this.make(m);
+      if (!this.inCheck(this.side ^ 8)) res.push(m);
+      this.unmake(m);
+    }
+    return res;
+  }
+
+  isRepetition() {
+    // Arama içinde tek tekrar beraberlik sayılır
+    const h1 = this.h1, h2 = this.h2;
+    const len = this.hist1.length;
+    for (let i = len - 2; i >= 0; i -= 2) {
+      if (this.hist1[i] === h1 && this.hist2[i] === h2) return true;
+    }
+    return false;
+  }
+
+  evaluate() {
+    const b = this.b;
+    let mgW = 0, mgB = 0, egW = 0, egB = 0, phase = 0;
+    let wBishops = 0, bBishops = 0;
+    const wPawnFiles = new Int8Array(8), bPawnFiles = new Int8Array(8);
+    const wPawnMaxRank = new Int8Array(8).fill(-1); // en ileri beyaz piyon (küçük satır)
+    const bPawnMaxRank = new Int8Array(8).fill(-1);
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) { sq += 7; continue; }
+      const pc = b[sq];
+      if (!pc) continue;
+      const t = pc & 7;
+      phase += PHASE_W[t];
+      if (pc & 8) {
+        mgB += MG[1][t][sq]; egB += EG[1][t][sq];
+        if (t === BISHOP) bBishops++;
+        if (t === PAWN) bPawnFiles[sq & 7]++;
+      } else {
+        mgW += MG[0][t][sq]; egW += EG[0][t][sq];
+        if (t === BISHOP) wBishops++;
+        if (t === PAWN) wPawnFiles[sq & 7]++;
+      }
+    }
+    let extra = 0;
+    if (wBishops >= 2) extra += 30;
+    if (bBishops >= 2) extra -= 30;
+    // Piyon yapısı ve geçer piyonlar
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) { sq += 7; continue; }
+      const pc = b[sq];
+      if ((pc & 7) !== PAWN) continue;
+      const f = sq & 7, r = sq >> 4;
+      if (pc & 8) {
+        const isolated = (f === 0 || !bPawnFiles[f - 1]) && (f === 7 || !bPawnFiles[f + 1]);
+        if (isolated) extra += 12;
+        // geçer piyon: önünde (daha büyük satır) ve yan sütunlarda beyaz piyon yok
+        let passed = true;
+        for (let rr = r + 1; rr < 8 && passed; rr++) {
+          for (let ff = Math.max(0, f - 1); ff <= Math.min(7, f + 1); ff++) {
+            if (b[rr * 16 + ff] === (WHITE | PAWN)) { passed = false; break; }
+          }
+        }
+        if (passed) extra -= [0, 5, 10, 18, 30, 50, 80, 0][r];
+      } else {
+        const isolated = (f === 0 || !wPawnFiles[f - 1]) && (f === 7 || !wPawnFiles[f + 1]);
+        if (isolated) extra -= 12;
+        let passed = true;
+        for (let rr = r - 1; rr >= 0 && passed; rr--) {
+          for (let ff = Math.max(0, f - 1); ff <= Math.min(7, f + 1); ff++) {
+            if (b[rr * 16 + ff] === (BLACK | PAWN)) { passed = false; break; }
+          }
+        }
+        if (passed) extra += [0, 80, 50, 30, 18, 10, 5, 0][r];
+      }
+    }
+    for (let f = 0; f < 8; f++) {
+      if (wPawnFiles[f] > 1) extra -= 14 * (wPawnFiles[f] - 1);
+      if (bPawnFiles[f] > 1) extra += 14 * (bPawnFiles[f] - 1);
+    }
+    void wPawnMaxRank; void bPawnMaxRank;
+    const ph = Math.min(24, phase);
+    const mg = mgW - mgB, eg = egW - egB;
+    const score = ((mg * ph + eg * (24 - ph)) / 24 | 0) + extra;
+    return this.side === WHITE ? score + 10 : -score + 10; // +10 sıra avantajı
+  }
+
+  hasNonPawnMaterial(side) {
+    for (let sq = 0; sq < 128; sq++) {
+      if (sq & 0x88) { sq += 7; continue; }
+      const pc = this.b[sq];
+      if (pc && (pc & 8) === side) {
+        const t = pc & 7;
+        if (t !== PAWN && t !== KING) return true;
+      }
+    }
+    return false;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Arama
+// -----------------------------------------------------------------------------
+const TT_BITS = 19;
+const TT_SIZE = 1 << TT_BITS;
+const TT_MASK = TT_SIZE - 1;
+const ttKey = new Int32Array(TT_SIZE);
+const ttMove = new Int32Array(TT_SIZE);
+const ttScore = new Int16Array(TT_SIZE);
+const ttDepth = new Int8Array(TT_SIZE);
+const ttFlag = new Uint8Array(TT_SIZE); // 1 exact, 2 lower, 3 upper
+
+const VICTIM = [0, 100, 320, 330, 500, 900, 2000];
+
+class Searcher {
+  constructor(pos, timeMs, maxDepth) {
+    this.pos = pos;
+    this.deadline = Date.now() + timeMs;
+    this.maxDepth = maxDepth;
+    this.nodes = 0;
+    this.stop = false;
+    this.killers = Array.from({ length: 128 }, () => [0, 0]);
+    this.history = new Int32Array(128 * 128);
+    this.moveBufs = Array.from({ length: 128 }, () => new Int32Array(256));
+    this.scoreBufs = Array.from({ length: 128 }, () => new Int32Array(256));
+  }
+
+  checkTime() {
+    if ((++this.nodes & 2047) === 0 && Date.now() > this.deadline) this.stop = true;
+  }
+
+  orderMoves(moves, scores, n, ply, ttm) {
+    const b = this.pos.b;
+    const k = this.killers[ply];
+    for (let i = 0; i < n; i++) {
+      const m = moves[i];
+      const from = m & 127, to = (m >> 7) & 127;
+      let s;
+      if (m === ttm) s = 10000000;
+      else if (b[to]) s = 1000000 + VICTIM[b[to] & 7] * 10 - (b[from] & 7);
+      else if (m >> 14 & 2) s = 900000;
+      else if (m === k[0]) s = 800000;
+      else if (m === k[1]) s = 790000;
+      else s = this.history[from * 128 + to];
+      scores[i] = s;
+    }
+  }
+
+  pickNext(moves, scores, n, i) {
+    let best = i;
+    for (let j = i + 1; j < n; j++) if (scores[j] > scores[best]) best = j;
+    if (best !== i) {
+      const tm = moves[i]; moves[i] = moves[best]; moves[best] = tm;
+      const ts = scores[i]; scores[i] = scores[best]; scores[best] = ts;
+    }
+    return moves[i];
+  }
+
+  quiesce(alpha, beta, ply) {
+    this.checkTime();
+    if (this.stop) return 0;
+    const pos = this.pos;
+    const stand = pos.evaluate();
+    if (stand >= beta) return stand;
+    if (stand > alpha) alpha = stand;
+    if (ply >= 120) return stand;
+    const moves = this.moveBufs[ply], scores = this.scoreBufs[ply];
+    const n = pos.genMoves(moves, true);
+    this.orderMoves(moves, scores, n, ply, 0);
+    for (let i = 0; i < n; i++) {
+      const m = this.pickNext(moves, scores, n, i);
+      const to = (m >> 7) & 127;
+      // delta budama
+      if (pos.b[to] && stand + VICTIM[pos.b[to] & 7] + 200 < alpha && !(m >> 14 & 2)) continue;
+      pos.make(m);
+      if (pos.inCheck(pos.side ^ 8)) { pos.unmake(m); continue; }
+      const sc = -this.quiesce(-beta, -alpha, ply + 1);
+      pos.unmake(m);
+      if (this.stop) return 0;
+      if (sc >= beta) return sc;
+      if (sc > alpha) alpha = sc;
+    }
+    return alpha;
+  }
+
+  search(depth, alpha, beta, ply, allowNull) {
+    const pos = this.pos;
+    if (ply > 0 && pos.isRepetition()) return 0;
+    const inCheck = pos.inCheck();
+    if (inCheck) depth++;
+    if (depth <= 0) return this.quiesce(alpha, beta, ply);
+    this.checkTime();
+    if (this.stop) return 0;
+    if (ply >= 120) return pos.evaluate();
+
+    const isPV = beta - alpha > 1;
+    const idx = pos.h1 & TT_MASK;
+    let ttm = 0;
+    if (ttKey[idx] === pos.h2) {
+      ttm = ttMove[idx];
+      if (!isPV && ttDepth[idx] >= depth && ply > 0) {
+        let s = ttScore[idx];
+        if (s > MATE - 200) s -= ply; else if (s < -MATE + 200) s += ply;
+        const f = ttFlag[idx];
+        if (f === 1 || (f === 2 && s >= beta) || (f === 3 && s <= alpha)) return s;
+      }
+    }
+
+    // Null-move budama
+    if (allowNull && !isPV && !inCheck && depth >= 3 && pos.hasNonPawnMaterial(pos.side) && pos.evaluate() >= beta) {
+      pos.makeNull();
+      const sc = -this.search(depth - 3, -beta, -beta + 1, ply + 1, false);
+      pos.unmakeNull();
+      if (this.stop) return 0;
+      if (sc >= beta) return beta;
+    }
+
+    const moves = this.moveBufs[ply], scores = this.scoreBufs[ply];
+    const n = pos.genMoves(moves, false);
+    this.orderMoves(moves, scores, n, ply, ttm);
+    let legal = 0, bestScore = -INF, bestMove = 0;
+    const origAlpha = alpha;
+    for (let i = 0; i < n; i++) {
+      const m = this.pickNext(moves, scores, n, i);
+      const isCap = pos.b[(m >> 7) & 127] !== 0;
+      pos.make(m);
+      if (pos.inCheck(pos.side ^ 8)) { pos.unmake(m); continue; }
+      legal++;
+      let sc;
+      if (legal === 1) {
+        sc = -this.search(depth - 1, -beta, -alpha, ply + 1, true);
+      } else {
+        let red = 0;
+        if (depth >= 3 && legal > 3 && !isCap && !inCheck && !(m >> 14) && !pos.inCheck()) {
+          red = legal > 8 ? 2 : 1;
+        }
+        sc = -this.search(depth - 1 - red, -alpha - 1, -alpha, ply + 1, true);
+        if (sc > alpha && red) sc = -this.search(depth - 1, -alpha - 1, -alpha, ply + 1, true);
+        if (sc > alpha && sc < beta) sc = -this.search(depth - 1, -beta, -alpha, ply + 1, true);
+      }
+      pos.unmake(m);
+      if (this.stop) return 0;
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestMove = m;
+        if (sc > alpha) {
+          alpha = sc;
+          if (sc >= beta) {
+            if (!isCap) {
+              const k = this.killers[ply];
+              if (k[0] !== m) { k[1] = k[0]; k[0] = m; }
+              this.history[(m & 127) * 128 + ((m >> 7) & 127)] += depth * depth;
+            }
+            break;
+          }
+        }
+      }
+    }
+    if (legal === 0) return inCheck ? -MATE + ply : 0;
+
+    let store = bestScore;
+    if (store > MATE - 200) store += ply; else if (store < -MATE + 200) store -= ply;
+    ttKey[idx] = pos.h2;
+    ttMove[idx] = bestMove;
+    ttScore[idx] = store;
+    ttDepth[idx] = depth;
+    ttFlag[idx] = bestScore >= beta ? 2 : bestScore > origAlpha ? 1 : 3;
+    return bestScore;
+  }
+
+  // Kök: her hamlenin puanını döndürür (zayıf botlar için gürültü eklemeye uygun)
+  rootScores(depth, rootMoves) {
+    const pos = this.pos;
+    const res = [];
+    for (const m of rootMoves) {
+      pos.make(m);
+      const sc = -this.search(depth - 1, -INF, INF, 1, true);
+      pos.unmake(m);
+      if (this.stop) break;
+      res.push({ m, sc });
+    }
+    return res;
+  }
+
+  iterate(rootMoves) {
+    const pos = this.pos;
+    let best = rootMoves[0], bestScore = 0, reached = 0;
+    let order = rootMoves.slice();
+    for (let depth = 1; depth <= this.maxDepth; depth++) {
+      let alpha = -INF;
+      let iterBest = 0, iterScore = -INF;
+      const scored = [];
+      for (let i = 0; i < order.length; i++) {
+        const m = order[i];
+        pos.make(m);
+        let sc;
+        if (i === 0) sc = -this.search(depth - 1, -INF, -alpha, 1, true);
+        else {
+          sc = -this.search(depth - 1, -alpha - 1, -alpha, 1, true);
+          if (sc > alpha && !this.stop) sc = -this.search(depth - 1, -INF, -alpha, 1, true);
+        }
+        pos.unmake(m);
+        if (this.stop) break;
+        scored.push({ m, sc });
+        if (sc > iterScore) { iterScore = sc; iterBest = m; }
+        if (sc > alpha) alpha = sc;
+      }
+      if (this.stop && !iterBest) break;
+      if (iterBest) { best = iterBest; bestScore = iterScore; reached = depth; }
+      if (this.stop) break;
+      scored.sort((a, b) => b.sc - a.sc);
+      const rest = order.filter((m) => !scored.some((s) => s.m === m));
+      order = scored.map((s) => s.m).concat(rest);
+      if (Math.abs(bestScore) > MATE - 100) break;
+      if (Date.now() > this.deadline - (this.deadline - Date.now()) * 0) {
+        // süre doldu
+      }
+    }
+    return { move: best, score: bestScore, depth: reached };
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Botlar
+// -----------------------------------------------------------------------------
+export const BOT_LEVELS = {
+  1: { depth: 1, time: 400, noise: 260, blunder: 0.25 },
+  2: { depth: 2, time: 600, noise: 130, blunder: 0.1 },
+  3: { depth: 3, time: 800, noise: 60, blunder: 0.03 },
+  4: { depth: 4, time: 900, noise: 22, blunder: 0 },
+  5: { depth: 64, time: 1600, noise: 0, blunder: 0 },
+  6: { depth: 64, time: 3200, noise: 0, blunder: 0 }
+};
+
+function gaussian() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function decodeMove(m) {
+  const from = m & 127, to = (m >> 7) & 127;
+  return { fromR: from >> 4, fromC: from & 7, toR: to >> 4, toC: to & 7 };
+}
+
+/**
+ * En iyi hamleyi bulur.
+ * @param {{cells:any[][], turn:'w'|'b', history?:string[][]}} req
+ * @param {number|{depth:number,time:number,noise:number,blunder:number}} level
+ */
+export function findBestMove(req, level) {
+  const cfg = typeof level === 'object' ? level : (BOT_LEVELS[level] || BOT_LEVELS[4]);
+  const pos = Position.fromCells(req.cells, req.turn);
+  // oyun geçmişindeki pozisyonlar (tekrar tespiti için)
+  if (Array.isArray(req.history)) {
+    for (const h of req.history) {
+      const hp = Position.fromCells(h.cells, h.turn);
+      pos.hist1.push(hp.h1); pos.hist2.push(hp.h2);
+    }
+  }
+  const rootMoves = pos.legalMoves();
+  if (rootMoves.length === 0) return null;
+  if (rootMoves.length === 1) return { ...decodeMove(rootMoves[0]), score: 0, depth: 0 };
+
+  if (cfg.blunder > 0 && Math.random() < cfg.blunder) {
+    const m = rootMoves[Math.floor(Math.random() * rootMoves.length)];
+    return { ...decodeMove(m), score: 0, depth: 0 };
+  }
+
+  const searcher = new Searcher(pos, cfg.time, cfg.depth);
+  if (cfg.noise > 0) {
+    // Sabit derinlikte her kök hamlesini puanla, gürültü ekle
+    let scored = [];
+    for (let d = 1; d <= cfg.depth; d++) {
+      const s = searcher.rootScores(d, rootMoves);
+      if (s.length === rootMoves.length) scored = s;
+      if (searcher.stop) break;
+    }
+    if (!scored.length) scored = rootMoves.map((m) => ({ m, sc: 0 }));
+    let best = null, bestVal = -Infinity;
+    for (const s of scored) {
+      // Matı kaçırmasın: mat puanlarında gürültü yok
+      const noisy = Math.abs(s.sc) > MATE - 200 ? s.sc : s.sc + gaussian() * cfg.noise;
+      if (noisy > bestVal) { bestVal = noisy; best = s; }
+    }
+    return { ...decodeMove(best.m), score: best.sc, depth: cfg.depth };
+  }
+  const res = searcher.iterate(rootMoves);
+  return { ...decodeMove(res.move), score: res.score, depth: res.depth };
+}
+
+// -----------------------------------------------------------------------------
+// Notasyon ve beraberlik yardımcıları (arayüz için)
+// -----------------------------------------------------------------------------
+function sqName(sq) { return FILES[sq & 7] + (8 - (sq >> 4)); }
+
+function encode(pos, fromR, fromC, toR, toC) {
+  const from = fromR * 16 + fromC, to = toR * 16 + toC;
+  return pos.legalMoves().find((m) => (m & 127) === from && ((m >> 7) & 127) === to) || 0;
+}
+
+/** Hamle yapılmadan önceki pozisyona göre SAN (Nf3, exd5, O-O, e8=Q+, Qh7#). */
+export function moveToSAN(cells, turn, fromR, fromC, toR, toC) {
+  const pos = Position.fromCells(cells, turn);
+  const m = encode(pos, fromR, fromC, toR, toC);
+  if (!m) return `${FILES[fromC]}${8 - fromR}-${FILES[toC]}${8 - toR}`;
+  const from = m & 127, to = (m >> 7) & 127;
+  const pc = pos.b[from], t = pc & 7;
+  const cap = pos.b[to] !== 0;
+  let san;
+  if (m >> 14 & 1) {
+    san = (to & 7) === 6 ? 'O-O' : 'O-O-O';
+  } else if (t === PAWN) {
+    san = (cap ? FILES[from & 7] + 'x' : '') + sqName(to) + ((m >> 14) & 2 ? '=Q' : '');
+  } else {
+    const others = pos.legalMoves().filter((o) => o !== m && ((o >> 7) & 127) === to && pos.b[o & 127] === pc);
+    let dis = '';
+    if (others.length) {
+      const sameFile = others.some((o) => ((o & 127) & 7) === (from & 7));
+      const sameRank = others.some((o) => ((o & 127) >> 4) === (from >> 4));
+      if (!sameFile) dis = FILES[from & 7];
+      else if (!sameRank) dis = String(8 - (from >> 4));
+      else dis = sqName(from);
+    }
+    san = SAN_LETTER[t] + dis + (cap ? 'x' : '') + sqName(to);
+  }
+  pos.make(m);
+  if (pos.inCheck()) san += pos.legalMoves().length === 0 ? '#' : '+';
+  return san;
+}
+
+/** Pozisyon anahtarı (üç kez tekrar için). */
+export function positionKey(cells, turn) {
+  return Position.fromCells(cells, turn).key();
+}
+
+/** Mat için yetersiz malzeme. */
+export function insufficientMaterial(cells) {
+  const pieces = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = cells[r][c];
+      if (p && p.type !== 'king') pieces.push({ ...p, sqColor: (r + c) % 2 });
+    }
+  }
+  if (pieces.length === 0) return true;
+  if (pieces.some((p) => p.type === 'pawn' || p.type === 'rook' || p.type === 'queen')) return false;
+  if (pieces.length === 1) return true; // tek fil veya at
+  if (pieces.every((p) => p.type === 'bishop')) {
+    return pieces.every((p) => p.sqColor === pieces[0].sqColor);
+  }
+  return false;
+}
+
+export { TYPE_NAMES };
