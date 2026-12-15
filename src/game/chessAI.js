@@ -182,6 +182,14 @@ for (let p = 0; p < 16; p++) {
 const ZC1 = new Int32Array(16), ZC2 = new Int32Array(16);
 for (let i = 0; i < 16; i++) { ZC1[i] = rnd32(); ZC2[i] = rnd32(); }
 const ZS1 = rnd32(), ZS2 = rnd32();
+// geçerken alma (en passant) sütunu için anahtar
+const ZE1 = new Int32Array(8), ZE2 = new Int32Array(8);
+for (let i = 0; i < 8; i++) { ZE1[i] = rnd32(); ZE2[i] = rnd32(); }
+// Hamle bayrakları: 1=rok, 2=terfi, 4=geçerken alma. Terfi taşı (m >> 17) & 7
+const F_CASTLE = 1, F_PROMO = 2, F_EP = 4;
+const PROMO_TYPES = [QUEEN, KNIGHT, ROOK, BISHOP];
+export function moveFlags(m) { return (m >> 14) & 7; }
+export function promoOf(m) { return ((m >> 14) & F_PROMO) ? ((m >> 17) & 7) || QUEEN : 0; }
 
 // -----------------------------------------------------------------------------
 // Pozisyon
@@ -191,6 +199,7 @@ export class Position {
     this.b = new Int8Array(128);
     this.side = WHITE;
     this.castle = 0;
+    this.ep = -1; // geçerken alınabilecek kare (0x88), yoksa -1
     this.kings = [0, 0];
     this.h1 = 0; this.h2 = 0;
     this.stack = [];
@@ -198,7 +207,8 @@ export class Position {
     this.hist2 = [];
   }
 
-  static fromCells(cells, turn) {
+  /** ep: geçerken alma hedef karesi {r,c} (son hamle iki kare piyon ilerlemesiyse) */
+  static fromCells(cells, turn, ep) {
     const p = new Position();
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
@@ -222,6 +232,14 @@ export class Position {
       if (is(0, 0, 'rook', 'b') && !moved(0, 0)) p.castle |= CR_BQ;
     }
     p.side = turn === 'b' ? BLACK : WHITE;
+    if (ep && typeof ep.r === 'number') {
+      const esq = ep.r * 16 + ep.c;
+      // yalnızca gerçekten geçerken alma yapabilecek bir piyon varsa say (tekrar sayımı doğru olsun)
+      const dir = p.side === WHITE ? 16 : -16;
+      const pawn = p.side | PAWN;
+      const canCap = [esq + dir - 1, esq + dir + 1].some((s) => !(s & 0x88) && p.b[s] === pawn);
+      if (canCap && !p.b[esq]) p.ep = esq;
+    }
     p.computeHash();
     return p;
   }
@@ -234,6 +252,7 @@ export class Position {
       if (pc) { h1 ^= ZP1[pc][sq]; h2 ^= ZP2[pc][sq]; }
     }
     h1 ^= ZC1[this.castle]; h2 ^= ZC2[this.castle];
+    if (this.ep >= 0) { h1 ^= ZE1[this.ep & 7]; h2 ^= ZE2[this.ep & 7]; }
     if (this.side) { h1 ^= ZS1; h2 ^= ZS2; }
     this.h1 = h1; this.h2 = h2;
   }
@@ -303,11 +322,14 @@ export class Position {
         const one = sq + dir;
         if (!(one & 0x88) && !b[one]) {
           const promo = (one >> 4) === promoRank;
-          if (!capturesOnly || promo) {
-            out[n++] = sq | (one << 7) | (promo ? 2 << 14 : 0);
-            if ((sq >> 4) === startRank && !promo) {
+          if (promo) {
+            // vezir her zaman; alt terfiler yalnızca tam aramada
+            for (const pt of capturesOnly ? [QUEEN] : PROMO_TYPES) out[n++] = sq | (one << 7) | (F_PROMO << 14) | (pt << 17);
+          } else if (!capturesOnly) {
+            out[n++] = sq | (one << 7);
+            if ((sq >> 4) === startRank) {
               const two = one + dir;
-              if (!b[two] && !capturesOnly) out[n++] = sq | (two << 7);
+              if (!b[two]) out[n++] = sq | (two << 7);
             }
           }
         }
@@ -317,7 +339,13 @@ export class Position {
           const tp = b[to];
           if (tp && (tp & 8) === them) {
             const promo = (to >> 4) === promoRank;
-            out[n++] = sq | (to << 7) | (promo ? 2 << 14 : 0);
+            if (promo) {
+              for (const pt of capturesOnly ? [QUEEN] : PROMO_TYPES) out[n++] = sq | (to << 7) | (F_PROMO << 14) | (pt << 17);
+            } else {
+              out[n++] = sq | (to << 7);
+            }
+          } else if (to === this.ep) {
+            out[n++] = sq | (to << 7) | (F_EP << 14);
           }
         }
       } else if (t === KNIGHT || t === KING) {
@@ -374,18 +402,35 @@ export class Position {
   }
 
   make(m) {
-    const from = m & 127, to = (m >> 7) & 127, flags = m >> 14;
+    const from = m & 127, to = (m >> 7) & 127, flags = (m >> 14) & 7;
     const b = this.b;
     const pc = b[from], cap = b[to];
-    this.stack.push(cap, this.castle, this.h1, this.h2);
+    this.stack.push(cap, this.castle, this.ep, this.h1, this.h2);
     this.hist1.push(this.h1); this.hist2.push(this.h2);
     let h1 = this.h1 ^ ZC1[this.castle] ^ ZS1;
     let h2 = this.h2 ^ ZC2[this.castle] ^ ZS2;
+    if (this.ep >= 0) { h1 ^= ZE1[this.ep & 7]; h2 ^= ZE2[this.ep & 7]; }
+    this.ep = -1;
     h1 ^= ZP1[pc][from]; h2 ^= ZP2[pc][from];
     if (cap) { h1 ^= ZP1[cap][to]; h2 ^= ZP2[cap][to]; }
+    if (flags & F_EP) {
+      const csq = to + (pc & 8 ? -16 : 16);
+      const cp = b[csq];
+      h1 ^= ZP1[cp][csq]; h2 ^= ZP2[cp][csq];
+      b[csq] = 0;
+    }
     let placed = pc;
-    if (flags & 2) placed = (pc & 8) | QUEEN;
+    if (flags & F_PROMO) placed = (pc & 8) | (((m >> 17) & 7) || QUEEN);
     b[to] = placed; b[from] = 0;
+    if ((pc & 7) === PAWN && Math.abs(to - from) === 32) {
+      const esq = (from + to) >> 1;
+      // yalnızca rakip piyon geçerken alabilecekse işaretle
+      const theirPawn = (pc & 8 ^ 8) | PAWN;
+      if ((!((to - 1) & 0x88) && b[to - 1] === theirPawn) || (!((to + 1) & 0x88) && b[to + 1] === theirPawn)) {
+        this.ep = esq;
+        h1 ^= ZE1[esq & 7]; h2 ^= ZE2[esq & 7];
+      }
+    }
     h1 ^= ZP1[placed][to]; h2 ^= ZP2[placed][to];
     if ((pc & 7) === KING) {
       this.kings[pc & 8 ? 1 : 0] = to;
@@ -410,17 +455,19 @@ export class Position {
   }
 
   unmake(m) {
-    const from = m & 127, to = (m >> 7) & 127, flags = m >> 14;
+    const from = m & 127, to = (m >> 7) & 127, flags = (m >> 14) & 7;
     const b = this.b;
     this.h2 = this.stack.pop();
     this.h1 = this.stack.pop();
+    this.ep = this.stack.pop();
     this.castle = this.stack.pop();
     const cap = this.stack.pop();
     this.hist1.pop(); this.hist2.pop();
     this.side ^= 8;
     let pc = b[to];
-    if (flags & 2) pc = (pc & 8) | PAWN;
+    if (flags & F_PROMO) pc = (pc & 8) | PAWN;
     b[from] = pc; b[to] = cap;
+    if (flags & F_EP) b[to + (pc & 8 ? -16 : 16)] = (pc & 8 ^ 8) | PAWN;
     if ((pc & 7) === KING) {
       this.kings[pc & 8 ? 1 : 0] = from;
       if (flags & 1) {
@@ -433,15 +480,17 @@ export class Position {
   }
 
   makeNull() {
-    this.stack.push(this.h1, this.h2);
+    this.stack.push(this.ep, this.h1, this.h2);
     this.hist1.push(this.h1); this.hist2.push(this.h2);
     this.side ^= 8;
     this.h1 ^= ZS1; this.h2 ^= ZS2;
+    if (this.ep >= 0) { this.h1 ^= ZE1[this.ep & 7]; this.h2 ^= ZE2[this.ep & 7]; this.ep = -1; }
   }
 
   unmakeNull() {
     this.h2 = this.stack.pop();
     this.h1 = this.stack.pop();
+    this.ep = this.stack.pop();
     this.hist1.pop(); this.hist2.pop();
     this.side ^= 8;
   }
@@ -588,7 +637,8 @@ class Searcher {
       let s;
       if (m === ttm) s = 10000000;
       else if (b[to]) s = 1000000 + VICTIM[b[to] & 7] * 10 - (b[from] & 7);
-      else if (m >> 14 & 2) s = 900000;
+      else if ((m >> 14) & F_EP) s = 1000000 + VICTIM[PAWN] * 10 - PAWN;
+      else if ((m >> 14) & F_PROMO) s = ((m >> 17) & 7) === QUEEN ? 900000 : 100;
       else if (m === k[0]) s = 800000;
       else if (m === k[1]) s = 790000;
       else s = this.history[from * 128 + to];
@@ -672,7 +722,7 @@ class Searcher {
     const origAlpha = alpha;
     for (let i = 0; i < n; i++) {
       const m = this.pickNext(moves, scores, n, i);
-      const isCap = pos.b[(m >> 7) & 127] !== 0;
+      const isCap = pos.b[(m >> 7) & 127] !== 0 || ((m >> 14) & F_EP) !== 0;
       pos.make(m);
       if (pos.inCheck(pos.side ^ 8)) { pos.unmake(m); continue; }
       legal++;
@@ -791,7 +841,8 @@ function gaussian() {
 
 function decodeMove(m) {
   const from = m & 127, to = (m >> 7) & 127;
-  return { fromR: from >> 4, fromC: from & 7, toR: to >> 4, toC: to & 7 };
+  const pt = promoOf(m);
+  return { fromR: from >> 4, fromC: from & 7, toR: to >> 4, toC: to & 7, promotion: pt ? TYPE_NAMES[pt] : null, enPassant: Boolean((m >> 14) & F_EP) };
 }
 
 /**
@@ -801,11 +852,11 @@ function decodeMove(m) {
  */
 export function findBestMove(req, level) {
   const cfg = typeof level === 'object' ? level : (BOT_LEVELS[level] || BOT_LEVELS[4]);
-  const pos = Position.fromCells(req.cells, req.turn);
+  const pos = Position.fromCells(req.cells, req.turn, req.ep);
   // oyun geçmişindeki pozisyonlar (tekrar tespiti için)
   if (Array.isArray(req.history)) {
     for (const h of req.history) {
-      const hp = Position.fromCells(h.cells, h.turn);
+      const hp = Position.fromCells(h.cells, h.turn, h.ep);
       pos.hist1.push(hp.h1); pos.hist2.push(hp.h2);
     }
   }
@@ -845,24 +896,31 @@ export function findBestMove(req, level) {
 // -----------------------------------------------------------------------------
 function sqName(sq) { return FILES[sq & 7] + (8 - (sq >> 4)); }
 
-function encode(pos, fromR, fromC, toR, toC) {
+function encode(pos, fromR, fromC, toR, toC, promo) {
   const from = fromR * 16 + fromC, to = toR * 16 + toC;
-  return pos.legalMoves().find((m) => (m & 127) === from && ((m >> 7) & 127) === to) || 0;
+  const want = promo ? TYPE_IDS[promo] || QUEEN : QUEEN;
+  return (
+    pos.legalMoves().find(
+      (m) => (m & 127) === from && ((m >> 7) & 127) === to && (!((m >> 14) & F_PROMO) || promoOf(m) === want)
+    ) || 0
+  );
 }
 
+const PROMO_LETTER = { [QUEEN]: 'Q', [ROOK]: 'R', [BISHOP]: 'B', [KNIGHT]: 'N' };
+
 /** Hamle yapılmadan önceki pozisyona göre SAN (Nf3, exd5, O-O, e8=Q+, Qh7#). */
-export function moveToSAN(cells, turn, fromR, fromC, toR, toC) {
-  const pos = Position.fromCells(cells, turn);
-  const m = encode(pos, fromR, fromC, toR, toC);
+export function moveToSAN(cells, turn, fromR, fromC, toR, toC, ep, promo) {
+  const pos = Position.fromCells(cells, turn, ep);
+  const m = encode(pos, fromR, fromC, toR, toC, promo);
   if (!m) return `${FILES[fromC]}${8 - fromR}-${FILES[toC]}${8 - toR}`;
   const from = m & 127, to = (m >> 7) & 127;
   const pc = pos.b[from], t = pc & 7;
-  const cap = pos.b[to] !== 0;
+  const cap = pos.b[to] !== 0 || ((m >> 14) & F_EP) !== 0;
   let san;
   if (m >> 14 & 1) {
     san = (to & 7) === 6 ? 'O-O' : 'O-O-O';
   } else if (t === PAWN) {
-    san = (cap ? FILES[from & 7] + 'x' : '') + sqName(to) + ((m >> 14) & 2 ? '=Q' : '');
+    san = (cap ? FILES[from & 7] + 'x' : '') + sqName(to) + ((m >> 14) & F_PROMO ? '=' + PROMO_LETTER[promoOf(m)] : '');
   } else {
     const others = pos.legalMoves().filter((o) => o !== m && ((o >> 7) & 127) === to && pos.b[o & 127] === pc);
     let dis = '';
@@ -881,8 +939,13 @@ export function moveToSAN(cells, turn, fromR, fromC, toR, toC) {
 }
 
 /** Pozisyon anahtarı (üç kez tekrar için). */
-export function positionKey(cells, turn) {
-  return Position.fromCells(cells, turn).key();
+export function positionKey(cells, turn, ep) {
+  return Position.fromCells(cells, turn, ep).key();
+}
+
+/** Arayüz için: verilen pozisyondaki yasal hamleler [{fromR,fromC,toR,toC,promotion,enPassant}] */
+export function legalMoveList(cells, turn, ep) {
+  return Position.fromCells(cells, turn, ep).legalMoves().map(decodeMove);
 }
 
 /** Mat için yetersiz malzeme. */
@@ -904,3 +967,36 @@ export function insufficientMaterial(cells) {
 }
 
 export { TYPE_NAMES };
+
+// -----------------------------------------------------------------------------
+// Analiz (maç sonu analizi ve değerlendirme çubuğu)
+// -----------------------------------------------------------------------------
+/**
+ * Pozisyonu değerlendirir. Puan beyaz açısından santipiyon (mat: ±(10000 - hamle)).
+ * @param {{cells:any[][], turn:'w'|'b', ep?:{r:number,c:number}|null}} req
+ */
+export function analyzePosition(req, timeMs = 300, maxDepth = 64) {
+  const pos = Position.fromCells(req.cells, req.turn, req.ep);
+  const sign = req.turn === 'b' ? -1 : 1;
+  const moves = pos.legalMoves();
+  if (moves.length === 0) {
+    // mat ya da pat
+    const mated = pos.inCheck();
+    return { score: mated ? -sign * 10000 : 0, mate: mated ? 0 : null, best: null, bestSan: null, depth: 0, terminal: true };
+  }
+  const searcher = new Searcher(pos, timeMs, maxDepth);
+  const res = searcher.iterate(moves);
+  let score = res.score;
+  let mate = null;
+  if (Math.abs(score) > MATE - 200) {
+    const plies = MATE - Math.abs(score);
+    mate = Math.sign(score) * Math.ceil(plies / 2);
+    score = Math.sign(score) * (10000 - plies);
+  }
+  const best = decodeMove(res.move);
+  let bestSan = null;
+  try {
+    bestSan = moveToSAN(req.cells, req.turn, best.fromR, best.fromC, best.toR, best.toC, req.ep, best.promotion);
+  } catch (e) {}
+  return { score: sign * score, mate: mate === null ? null : sign * mate, best, bestSan, depth: res.depth, terminal: false };
+}

@@ -13,15 +13,43 @@ import {
   ASSIST_PENALTY,
   THEMES,
   THEME_BUNDLE_DISCOUNT,
+  CLOCKS,
+  HOTSEAT_BOT,
   type Bot
 } from './game/data';
+import { analyzeGame, CLASS_INFO, fmtEval, winPercent, type Analysis } from './game/analysis';
 import { boardThumbnail } from './game/themes.js';
 import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, type Profile } from './game/profile';
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
+const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
+
+/** "v1.7.0" > "1.6.0" ? */
+function isNewerVersion(tag: string, cur: string) {
+  const a = tag.replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const b = cur.split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return false;
+}
+
+function fmtClock(ms: number) {
+  const t = Math.max(0, ms);
+  if (t < 10000) return (t / 1000).toFixed(1);
+  const sec = Math.ceil(t / 1000);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+const PROMO_OPTIONS: { type: string; label: string }[] = [
+  { type: 'queen', label: 'Vezir' },
+  { type: 'rook', label: 'Kale' },
+  { type: 'bishop', label: 'Fil' },
+  { type: 'knight', label: 'At' }
+];
 import { play, setSoundEnabled, setVolume } from './game/sound';
 
 type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'game';
@@ -32,6 +60,7 @@ type GameResult = {
   gold: number;
   ratingDelta: number;
   newRating: number;
+  winner: 'w' | 'b' | 'draw';
   firstWin: boolean;
   assisted: boolean;
 };
@@ -43,11 +72,22 @@ const ONLINE_WIN_REWARD = 60;
 const ONLINE_DRAW_REWARD = 25;
 
 type WizardApi = {
-  applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number) => boolean;
+  applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string) => boolean;
+  resolvePromotion?: (type: string | null) => boolean;
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
   toggleUI?: (force?: boolean) => void;
   enterMenu?: (kind?: string) => void;
-  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean }) => void;
+  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean; hotseat?: boolean }) => void;
+  setCoordinates?: (v: boolean) => void;
+  getHistory?: () => Parameters<typeof analyzeGame>[0];
+  getGameState?: () => {
+    gameActive: boolean;
+    gameOver: boolean;
+    currentTurn: 'w' | 'b';
+    ply: number;
+    animating: boolean;
+    cells: ({ type: string; color: 'w' | 'b' } | null)[][];
+  };
   resign?: () => boolean;
   takeback?: () => boolean;
   requestHint?: () => Promise<unknown>;
@@ -61,7 +101,7 @@ function api(): WizardApi {
 
 const SAN_FIGURINE: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 function figurine(san: string) {
-  return san.replace(/^[KQRBN]/, (m) => SAN_FIGURINE[m] || m).replace(/=Q/, '=♕');
+  return san.replace(/^[KQRBN]/, (m) => SAN_FIGURINE[m] || m).replace(/=([QRBN])/, (_m, p) => '=' + SAN_FIGURINE[p]);
 }
 
 export default function App() {
@@ -100,6 +140,17 @@ export default function App() {
   const [confirmResign, setConfirmResign] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [goldAnim, setGoldAnim] = useState(0);
+  const [promo, setPromo] = useState<{ color: 'w' | 'b' } | null>(null);
+  // Satranç saati (bot ve aynı ekran maçları)
+  const [clockOn, setClockOn] = useState<{ base: number; inc: number } | null>(null);
+  const clockOnRef = useRef(clockOn);
+  clockOnRef.current = clockOn;
+  const clockRef = useRef<{ w: number; b: number }>({ w: 0, b: 0 });
+  const [clockView, setClockView] = useState({ w: 0, b: 0 });
+  // Maç sonu analizi
+  const [analysis, setAnalysis] = useState<{ status: 'running' | 'done' | 'error'; done: number; total: number; data?: Analysis } | null>(null);
+  const analysisSeqRef = useRef(0);
+  const [update, setUpdate] = useState<{ tag: string; url: string } | null>(null);
   const assistRef = useRef(false);
   const gameIdRef = useRef(0);
   const resultHandledRef = useRef(-1);
@@ -349,10 +400,12 @@ export default function App() {
         next.push({ san: d.san, color: d.color, capturedType: d.capturedType });
         return next;
       });
+      const co = clockOnRef.current;
+      if (co && co.inc > 0 && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
       const sess = onlineRef.current;
       if (sess && onlineModRef.current && d.color === sess.color) {
         onlineModRef.current
-          .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c])
+          .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c], d.promotionType)
           .catch(() => setMpError('Hamle gönderilemedi. İnternet bağlantını kontrol et.'));
       }
       if (d.san.includes('#') || d.san.includes('+')) return; // şah sesi ayrıca çalınır
@@ -384,8 +437,32 @@ export default function App() {
       resultHandledRef.current = gameIdRef.current;
       setCheck(null);
       setThinking(false);
+      setPromo(null);
       const pc = playerColorRef.current;
       const b = botRef.current;
+      if (b.id === 'hotseat') {
+        // Aynı ekranda iki kişi: altın, puan ve istatistik yok
+        setResult({
+          outcome: d.result === 'draw' ? 'draw' : 'win',
+          winner: d.result,
+          reason: d.reason,
+          gold: 0,
+          ratingDelta: 0,
+          newRating: profileRef.current.rating,
+          firstWin: false,
+          assisted: false
+        });
+        const hg = gameIdRef.current;
+        window.setTimeout(
+          () => {
+            if (gameIdRef.current !== hg) return;
+            setShowResult(true);
+            play(d.result === 'draw' ? 'draw' : 'win');
+          },
+          d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900
+        );
+        return;
+      }
       const outcome: GameResult['outcome'] = d.result === 'draw' ? 'draw' : d.result === pc ? 'win' : 'loss';
       const p = profileRef.current;
       const prevBot = p.bots[b.id] || { wins: 0, losses: 0, draws: 0 };
@@ -425,7 +502,7 @@ export default function App() {
         }
       }));
       setOppOffline(null);
-      setResult({ outcome, reason: d.reason, gold, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
+      setResult({ outcome, winner: d.result, reason: d.reason, gold, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
       const delay = d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900;
       const gid = gameIdRef.current;
       window.setTimeout(() => {
@@ -441,7 +518,15 @@ export default function App() {
     window.addEventListener('wc:thinking', onThinking);
     window.addEventListener('wc:check', onCheck);
     window.addEventListener('wc:gameover', onGameOver);
+    const onPromo = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      setPromo({ color: d.color === 'b' ? 'b' : 'w' });
+      play('click');
+    };
+    window.addEventListener('wc:promotion-request', onPromo);
     return () => {
+      window.removeEventListener('wc:promotion-request', onPromo);
       window.removeEventListener('wc:ready', onReady);
       window.removeEventListener('wc:move', onMove);
       window.removeEventListener('wc:undo', onUndo);
@@ -467,6 +552,52 @@ export default function App() {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [showResult, result]);
+
+  // Satranç saati: sıradaki tarafın süresi akar (iki taraf da ilk hamlesini yaptıktan sonra)
+  useEffect(() => {
+    if (!clockOn || screen !== 'game' || result) return;
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const dt = now - last;
+      last = now;
+      const st = api().getGameState?.();
+      if (!st || !st.gameActive || st.gameOver || st.ply < 2 || st.animating) return;
+      const side = st.currentTurn;
+      const c = clockRef.current;
+      c[side] = Math.max(0, c[side] - dt);
+      setClockView({ w: c.w, b: c.b });
+      if (c[side] <= 0) {
+        window.clearInterval(id);
+        const opp = side === 'w' ? 'b' : 'w';
+        // Süresi biten taraf kaybeder; rakibin mat edecek taşı yoksa berabere
+        const oppCanMate = st.cells.some((row) => row.some((p) => p && p.color === opp && p.type !== 'king'));
+        api().endGameRemote?.({ result: oppCanMate ? opp : 'draw', reason: 'timeout' });
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [clockOn, screen, result]);
+
+  // Tahta koordinatları
+  useEffect(() => {
+    if (engineReady) api().setCoordinates?.(profile.settings.coords !== false);
+  }, [engineReady, profile.settings.coords]);
+
+  // Yeni sürüm bildirimi (GitHub Releases)
+  useEffect(() => {
+    let alive = true;
+    fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (alive && j && typeof j.tag_name === 'string' && isNewerVersion(j.tag_name, APP_VERSION)) {
+          setUpdate({ tag: j.tag_name, url: typeof j.html_url === 'string' ? j.html_url : 'https://github.com/berkelmali/3D-Chess/releases' });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Online: rakip bağlantısı koparsa 60 sn sonra maç bizim olur
   useEffect(() => {
@@ -520,6 +651,10 @@ export default function App() {
     setCheck(null);
     setConfirmResign(false);
     setThinking(false);
+    setPromo(null);
+    setAnalysis(null);
+    setClockOn(null);
+    analysisSeqRef.current++;
     gameIdRef.current++;
     applyEquipped(profileRef.current);
     api().enterMenu?.('menu');
@@ -531,7 +666,10 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (confirmResign) setConfirmResign(false);
+      if (promo) {
+        api().resolvePromotion?.(null);
+        setPromo(null);
+      } else if (confirmResign) setConfirmResign(false);
       else if (screenRef.current === 'auth' && !authBack) return;
       else if (!['game', 'menu', 'loading'].includes(screenRef.current)) goMenu();
     };
@@ -549,7 +687,16 @@ export default function App() {
 
   const startGame = (b: Bot = bot, choice: 'w' | 'b' | 'random' = colorChoice, online = false) => {
     if (!online) cleanupOnline();
-    const color: 'w' | 'b' = choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
+    const hotseat = b.id === 'hotseat';
+    const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
+    const cfg = online ? null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
+    const clk = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+    clockRef.current = clk ? { w: clk.base * 60000, b: clk.base * 60000 } : { w: 0, b: 0 };
+    setClockView({ ...clockRef.current });
+    setClockOn(clk);
+    setPromo(null);
+    setAnalysis(null);
+    analysisSeqRef.current++;
     gameIdRef.current++;
     assistRef.current = false;
     setBot(b);
@@ -565,7 +712,7 @@ export default function App() {
     screenRef.current = 'game';
     botRef.current = b;
     playerColorRef.current = color;
-    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.cinematic, online });
+    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.cinematic, online, hotseat });
     play('start');
   };
 
@@ -593,6 +740,40 @@ export default function App() {
     api().resign?.();
   };
 
+  const runAnalysis = async () => {
+    const h = api().getHistory?.();
+    if (!h || h.positions.length < 2) {
+      showToast('Analiz için en az iki hamle gerekli');
+      return;
+    }
+    play('click');
+    const seq = ++analysisSeqRef.current;
+    setShowResult(false);
+    setAnalysis({ status: 'running', done: 0, total: h.positions.length + 1 });
+    const pc = playerColorRef.current;
+    const w = result?.winner ?? 'draw';
+    try {
+      const data = await analyzeGame(
+        h,
+        moves.map((m) => m.san),
+        { playerColor: pc, oppName: botRef.current.name, result: w === 'draw' ? 'draw' : w === pc ? 'win' : 'loss' },
+        (done, total) => {
+          if (analysisSeqRef.current !== seq) throw new Error('cancelled');
+          setAnalysis((a) => (a && a.status === 'running' ? { ...a, done, total } : a));
+        }
+      );
+      if (analysisSeqRef.current === seq) setAnalysis({ status: 'done', done: 1, total: 1, data });
+    } catch {
+      if (analysisSeqRef.current === seq) setAnalysis({ status: 'error', done: 0, total: 0 });
+    }
+  };
+
+  const closeAnalysis = () => {
+    analysisSeqRef.current++;
+    setAnalysis(null);
+    if (result) setShowResult(true);
+  };
+
   const loadOnline = async () => {
     if (!onlineModRef.current) onlineModRef.current = await import('./game/online');
     return onlineModRef.current;
@@ -618,7 +799,7 @@ export default function App() {
     sess.unsubs.push(
       mod.watchMoves(code, (_i, mv) => {
         if (mv.by === uid) return;
-        api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1]);
+        api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1], mv.p);
       })
     );
     sess.unsubs.push(
@@ -819,7 +1000,20 @@ export default function App() {
     return rows;
   }, [moves]);
 
-  const playerInCheck = check && check.color === playerColor;
+  const isHotseat = bot.id === 'hotseat';
+  const playerInCheck = check && (isHotseat || check.color === playerColor);
+  const sideToMove: 'w' | 'b' = moves.length % 2 === 0 ? 'w' : 'b';
+  const nameOf = (c: 'w' | 'b') =>
+    isHotseat ? (c === 'w' ? 'Beyaz oyuncu' : 'Siyah oyuncu') : c === playerColor ? profile.name : bot.name;
+  const clockEl = (c: 'w' | 'b') =>
+    clockOn ? (
+      <div
+        className={`pc-clock ${moves.length >= 2 && sideToMove === c && !result ? 'run' : ''} ${clockView[c] < 20000 ? 'low' : ''}`}
+        id={`clock-${c}`}
+      >
+        {fmtClock(clockView[c])}
+      </div>
+    ) : null;
   const guestHasProgress = useMemo(() => {
     if (screen !== 'auth') return false;
     const g = loadProfile();
@@ -930,6 +1124,11 @@ export default function App() {
               <div className="menu-logo-sub">Katedral Sürümü</div>
               <div className="signature">— {AUTHOR} —</div>
             </div>
+            {update && (
+              <a className="update-pill" id="update-pill" href={update.url} target="_blank" rel="noreferrer">
+                ✦ Yeni sürüm {update.tag} hazır, indirmek için tıkla
+              </a>
+            )}
             <div className="menu-profile" onClick={() => openScreen('profile')}>
               <div className="avatar-circle">{profile.name.slice(0, 1).toUpperCase()}</div>
               <div>
@@ -944,7 +1143,7 @@ export default function App() {
             </div>
             <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
               <span className="menu-btn-icon">⚔</span> Oyna
-              <span className="menu-btn-sub">Botlara karşı</span>
+              <span className="menu-btn-sub">Bot ya da arkadaşına karşı</span>
             </button>
             <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
               <span className="menu-btn-icon">◆</span> Mağaza
@@ -1067,24 +1266,41 @@ export default function App() {
                   </button>
                 );
               })}
+              <button
+                className={`bot-card hotseat ${bot.id === 'hotseat' ? 'selected' : ''}`}
+                id="btn-hotseat"
+                style={{ ['--bot-color' as string]: HOTSEAT_BOT.color }}
+                onClick={() => {
+                  play('click');
+                  setBot(HOTSEAT_BOT);
+                }}
+                onDoubleClick={() => startGame(HOTSEAT_BOT)}
+              >
+                <div className="bot-avatar">{HOTSEAT_BOT.avatar}</div>
+                <div className="bot-name">2 Kişi</div>
+                <div className="bot-elo">Aynı ekran</div>
+              </button>
             </div>
             <div className="bot-detail" style={{ ['--bot-color' as string]: bot.color }}>
               <div className="bot-detail-avatar">{bot.avatar}</div>
               <div className="bot-detail-name">{bot.name}</div>
               <div className="bot-detail-title">
-                {bot.title} • {bot.elo} Elo
+                {bot.id === 'hotseat' ? bot.title : `${bot.title} • ${bot.elo} Elo`}
               </div>
               <div className="bot-quote">“{bot.quote}”</div>
               <div className="bot-desc">{bot.description}</div>
+              {bot.id !== 'hotseat' && (
               <div className="bot-reward">
                 Galibiyet ödülü: <b>{bot.reward}</b> altın
                 {!(botRecord && botRecord.wins > 0) && <span className="first-win"> • İlk galibiyet ×2</span>}
               </div>
+              )}
               {botRecord && (
                 <div className="bot-record">
                   Aranızdaki skor: {botRecord.wins}G {botRecord.draws}B {botRecord.losses}M
                 </div>
               )}
+              {bot.id !== 'hotseat' && (
               <div className="color-pick" id="btn-side-toggle">
                 {(['w', 'random', 'b'] as const).map((c) => (
                   <button
@@ -1097,6 +1313,22 @@ export default function App() {
                   >
                     <span className={`color-swatch ${c}`}>{c === 'random' ? '?' : c === 'w' ? '♔' : '♚'}</span>
                     {c === 'w' ? 'Beyaz' : c === 'b' ? 'Siyah' : 'Rastgele'}
+                  </button>
+                ))}
+              </div>
+              )}
+              <div className="clock-pick" id="clock-pick">
+                <span className="clock-pick-label">⏱ Süre</span>
+                {CLOCKS.map((c) => (
+                  <button
+                    key={c.id}
+                    className={`clock-opt ${(profile.settings.clock || 'none') === c.id ? 'active' : ''}`}
+                    onClick={() => {
+                      play('click');
+                      setSetting('clock', c.id);
+                    }}
+                  >
+                    {c.label}
                   </button>
                 ))}
               </div>
@@ -1388,6 +1620,18 @@ export default function App() {
                 onChange={(e) => setSetting('cinematic', e.target.checked)}
               />
             </label>
+            <label className="toggle-row">
+              <span>
+                Tahta koordinatları
+                <small>Kenarlarda a–h ve 1–8 harf/rakamları</small>
+              </span>
+              <input
+                type="checkbox"
+                id="set-coords"
+                checked={profile.settings.coords !== false}
+                onChange={(e) => setSetting('coords', e.target.checked)}
+              />
+            </label>
             <div className="toggle-row">
               <span>Tam ekran (F11)</span>
               <button
@@ -1574,7 +1818,7 @@ export default function App() {
             <div className="pc-avatar">{bot.avatar}</div>
             <div className="pc-info">
               <div className="pc-name">
-                {bot.name} <span className="pc-elo">({bot.elo})</span>
+                {nameOf(oppColor)} {!isHotseat && <span className="pc-elo">({bot.elo})</span>}
                 {thinking && (
                   <span className="thinking-dots">
                     <i />
@@ -1592,6 +1836,7 @@ export default function App() {
                 {diffPlayer < 0 && <span className="mat-diff">+{-diffPlayer}</span>}
               </div>
             </div>
+            {clockEl(oppColor)}
             <div className={`pc-color ${oppColor}`} />
           </div>
 
@@ -1640,7 +1885,7 @@ export default function App() {
             <div className="pc-avatar me">{profile.name.slice(0, 1).toUpperCase()}</div>
             <div className="pc-info">
               <div className="pc-name">
-                {profile.name} <span className="pc-elo">({profile.rating})</span>
+                {nameOf(playerColor)} {!isHotseat && <span className="pc-elo">({profile.rating})</span>}
               </div>
               <div className="pc-captured" id="captured-tray">
                 {capturedBy[playerColor].map((t, i) => (
@@ -1651,6 +1896,7 @@ export default function App() {
                 {diffPlayer > 0 && <span className="mat-diff">+{diffPlayer}</span>}
               </div>
             </div>
+            {clockEl(playerColor)}
             <div className={`pc-color ${playerColor}`} />
           </div>
         </aside>
@@ -1669,7 +1915,9 @@ export default function App() {
             <div key={checkFlash} className={`check-banner ${playerInCheck ? 'mine' : 'theirs'}`} role="alert">
               <div className="check-title">ŞAH!</div>
               <div className="check-sub">
-                {playerInCheck
+                {isHotseat
+                  ? `${check.color === 'w' ? 'Beyaz' : 'Siyah'} şah tehdidi altında! Şahı kurtaran bir hamle yapılmalı (${check.escapeMoves} geçerli hamle var).`
+                  : playerInCheck
                   ? `Şahın tehdit altında! Şahı kurtaran bir hamle yapmalısın (${check.escapeMoves} geçerli hamle var).`
                   : `Şah çektin! ${bot.name} şahını kurtarmak zorunda.`}
               </div>
@@ -1677,7 +1925,7 @@ export default function App() {
           </>
         )}
 
-        {thinking && !check && !result && <div className="thinking-pill">{bot.name} düşünüyor…</div>}
+        {thinking && !isHotseat && !check && !result && <div className="thinking-pill">{bot.name} düşünüyor…</div>}
 
         {isOnline && oppOffline !== null && !result && (
           <div className="disconnect-pill">
@@ -1709,11 +1957,27 @@ export default function App() {
         {showResult && result && (
           <div className="modal-backdrop">
             <div className={`modal result ${result.outcome}`}>
-              <div className="result-crown">{result.outcome === 'win' ? '♔' : result.outcome === 'loss' ? '♚' : '½'}</div>
-              <h2>{result.outcome === 'win' ? 'Kazandın!' : result.outcome === 'loss' ? 'Kaybettin' : 'Berabere'}</h2>
-              <div className="result-reason">
-                {REASON_TEXT[result.reason] || result.reason} • {bot.name} ({bot.elo})
+              <div className="result-crown">
+                {isHotseat ? (result.winner === 'w' ? '♔' : result.winner === 'b' ? '♚' : '½') : result.outcome === 'win' ? '♔' : result.outcome === 'loss' ? '♚' : '½'}
               </div>
+              <h2>
+                {isHotseat
+                  ? result.winner === 'w'
+                    ? 'Beyaz kazandı!'
+                    : result.winner === 'b'
+                    ? 'Siyah kazandı!'
+                    : 'Berabere'
+                  : result.outcome === 'win'
+                  ? 'Kazandın!'
+                  : result.outcome === 'loss'
+                  ? 'Kaybettin'
+                  : 'Berabere'}
+              </h2>
+              <div className="result-reason">
+                {REASON_TEXT[result.reason] || result.reason}
+                {!isHotseat && ` • ${bot.name} (${bot.elo})`}
+              </div>
+              {!isHotseat && (
               <div className="result-stats">
                 <div className="rs">
                   <span>Puan</span>
@@ -1736,9 +2000,16 @@ export default function App() {
                   <b>{Math.ceil(moves.length / 2)}</b>
                 </div>
               </div>
+              )}
               {result.firstWin && <div className="result-note">İlk galibiyet bonusu: ödül ×2!</div>}
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
+              )}
+              {moves.length >= 2 && (
+                <button className="analyze-btn" id="btn-analyze" onClick={runAnalysis}>
+                  <span>🔍</span> Maçı Analiz Et
+                  <small>İsabet yüzdesi, hata listesi ve anlatıcı yorumu (çevrimdışı)</small>
+                </button>
               )}
               <div className="modal-actions">
                 {isOnline ? (
@@ -1776,7 +2047,79 @@ export default function App() {
           </div>
         )}
 
-        {result && !showResult && (
+        {/* Terfi seçimi */}
+        {promo && (
+          <div
+            className="modal-backdrop"
+            onClick={() => {
+              api().resolvePromotion?.(null);
+              setPromo(null);
+            }}
+          >
+            <div className="modal small promo-modal" id="promo-modal" onClick={(e) => e.stopPropagation()}>
+              <h2>Piyon terfi ediyor</h2>
+              <p>Hangi taşa dönüşsün?</p>
+              <div className="promo-row">
+                {PROMO_OPTIONS.map((o) => (
+                  <button
+                    key={o.type}
+                    id={`promo-${o.type}`}
+                    className={`promo-opt ${promo.color}`}
+                    onClick={() => {
+                      setPromo(null);
+                      play('promote');
+                      api().resolvePromotion?.(o.type);
+                    }}
+                  >
+                    <span className="promo-glyph">{PIECE_GLYPH[o.type]}</span>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="modal-btn ghost"
+                  onClick={() => {
+                    api().resolvePromotion?.(null);
+                    setPromo(null);
+                  }}
+                >
+                  Vazgeç
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Maç sonu analizi */}
+        {analysis && (
+          <div className="modal-backdrop">
+            <div className="modal analysis-modal" id="analysis-modal">
+              <h2>Maç Analizi</h2>
+              {analysis.status === 'running' && (
+                <div className="an-progress">
+                  <div className="an-progress-text">
+                    Katedral motoru pozisyonları inceliyor… {analysis.done}/{analysis.total}
+                  </div>
+                  <div className="an-bar">
+                    <i style={{ width: `${Math.round((analysis.done / Math.max(1, analysis.total)) * 100)}%` }} />
+                  </div>
+                </div>
+              )}
+              {analysis.status === 'error' && <p>Analiz tamamlanamadı. Tekrar deneyebilirsin.</p>}
+              {analysis.status === 'done' && analysis.data && (
+                <AnalysisView data={analysis.data} whiteName={nameOf('w')} blackName={nameOf('b')} />
+              )}
+              <div className="modal-actions">
+                <button className="modal-btn primary" id="btn-analysis-close" onClick={closeAnalysis}>
+                  {analysis.status === 'running' ? 'İptal' : 'Kapat'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {result && !showResult && !analysis && (
           <button className="reopen-result" onClick={() => setShowResult(true)}>
             Maç sonucu
           </button>
@@ -1784,6 +2127,109 @@ export default function App() {
       </div>
 
       {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}
+
+/** Değerlendirme grafiği: beyaz alan beyazın, koyu alan siyahın üstünlüğü */
+function EvalGraph({ evals, marks }: { evals: number[]; marks: { i: number; color: string }[] }) {
+  const W = 600;
+  const H = 120;
+  const n = Math.max(2, evals.length);
+  const x = (i: number) => (i / (n - 1)) * W;
+  const y = (cp: number) => H - (winPercent(cp) / 100) * H;
+  const pts = evals.map((e, i) => `${x(i).toFixed(1)},${y(e).toFixed(1)}`).join(' ');
+  return (
+    <svg className="an-graph" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Değerlendirme grafiği">
+      <rect x={0} y={0} width={W} height={H} fill="#2b2620" />
+      <polygon points={`0,${H} ${pts} ${W},${H}`} fill="#ece6d6" />
+      <line x1={0} y1={H / 2} x2={W} y2={H / 2} stroke="#8a7a5c" strokeWidth={1} strokeDasharray="4 4" />
+      {marks.map((m) => (
+        <circle key={m.i} cx={x(m.i)} cy={y(evals[m.i])} r={4.5} fill={m.color} stroke="#1a1612" strokeWidth={1.5} />
+      ))}
+    </svg>
+  );
+}
+
+function AnalysisView({ data, whiteName, blackName }: { data: Analysis; whiteName: string; blackName: string }) {
+  const rows: { n: number; w?: Analysis['moves'][number]; b?: Analysis['moves'][number] }[] = [];
+  data.moves.forEach((m, i) => {
+    const n = Math.floor(i / 2);
+    if (!rows[n]) rows[n] = { n: n + 1 };
+    if (m.color === 'w') rows[n].w = m;
+    else rows[n].b = m;
+  });
+  const marks = data.moves
+    .map((m, i) => ({ i: i + 1, cls: m.cls }))
+    .filter((m) => m.cls === 'blunder' || m.cls === 'mistake' || m.cls === 'inaccuracy')
+    .map((m) => ({ i: m.i, color: CLASS_INFO[m.cls].color }));
+  const order = ['best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'] as const;
+  const cell = (m?: Analysis['moves'][number]) =>
+    m ? (
+      <span
+        className={`an-mv ${m.cls}`}
+        title={`${CLASS_INFO[m.cls].label} • ${fmtEval(m.evalAfter, null)}${m.bestSan && m.cls !== 'best' && m.cls !== 'book' ? ` • En iyisi: ${m.bestSan}` : ''}`}
+      >
+        <i style={{ background: CLASS_INFO[m.cls].color }}>{CLASS_INFO[m.cls].icon}</i>
+        {figurine(m.san)}
+      </span>
+    ) : (
+      <span />
+    );
+  return (
+    <div className="an-body">
+      <div className="an-acc">
+        <div className="an-acc-box w">
+          <span>{whiteName}</span>
+          <b id="acc-w">{data.accuracy.w.toFixed(1)}%</b>
+          <small>İsabet</small>
+        </div>
+        <div className="an-acc-box b">
+          <span>{blackName}</span>
+          <b id="acc-b">{data.accuracy.b.toFixed(1)}%</b>
+          <small>İsabet</small>
+        </div>
+      </div>
+      <EvalGraph evals={data.evals} marks={marks} />
+      {data.narration.length > 0 && (
+        <div className="an-narr" id="an-narr">
+          <div className="an-narr-title">📜 Katedral Anlatıcısı</div>
+          {data.narration.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+        </div>
+      )}
+      <div className="an-cols">
+        <table className="an-counts">
+          <thead>
+            <tr>
+              <th />
+              <th>Beyaz</th>
+              <th>Siyah</th>
+            </tr>
+          </thead>
+          <tbody>
+            {order.map((k) => (
+              <tr key={k}>
+                <td>
+                  <i style={{ background: CLASS_INFO[k].color }}>{CLASS_INFO[k].icon}</i> {CLASS_INFO[k].label}
+                </td>
+                <td>{data.counts.w[k]}</td>
+                <td>{data.counts.b[k]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="an-moves">
+          {rows.map((r) => (
+            <div className="an-row" key={r.n}>
+              <span className="mv-n">{r.n}.</span>
+              {cell(r.w)}
+              {cell(r.b)}
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

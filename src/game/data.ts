@@ -463,5 +463,28 @@ export const REASON_TEXT: Record<string, string> = {
   fifty: '50 hamle kuralı',
   material: 'Yetersiz taş',
   resign: 'Teslim oldu',
-  abandon: 'Rakip maçtan ayrıldı'
+  abandon: 'Rakip maçtan ayrıldı',
+  timeout: 'Süre doldu'
+};
+
+/** Süre kontrolleri: base dakika, inc saniye */
+export const CLOCKS: { id: string; label: string; base: number; inc: number }[] = [
+  { id: 'none', label: 'Süresiz', base: 0, inc: 0 },
+  { id: '1+0', label: '1 dk', base: 1, inc: 0 },
+  { id: '3+2', label: '3+2', base: 3, inc: 2 },
+  { id: '10+0', label: '10 dk', base: 10, inc: 0 }
+];
+
+/** Aynı ekranda iki kişi: bot yok, altın/puan yok */
+export const HOTSEAT_BOT: Bot = {
+  id: 'hotseat',
+  level: 0,
+  name: 'Siyah oyuncu',
+  title: 'Aynı ekranda arkadaşın',
+  elo: 0,
+  avatar: '👥',
+  color: '#c9a45c',
+  reward: 0,
+  quote: 'Sıra sende, büyücü.',
+  description: 'İki kişi aynı bilgisayarda sırayla oynar. Altın ve puan kazanılmaz.'
 };

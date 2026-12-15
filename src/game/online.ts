@@ -17,7 +17,7 @@ import { fbAuth, fbDb, withTimeout, FIREBASE_CONFIG } from './firebase';
 export { FIREBASE_CONFIG };
 
 export type Color = 'w' | 'b';
-export type RoomMove = { f: [number, number]; t: [number, number]; by: string };
+export type RoomMove = { f: [number, number]; t: [number, number]; by: string; p?: string };
 export type Room = {
   hostUid: string;
   hostName: string;
@@ -136,8 +136,17 @@ export function watchMoves(code: string, cb: (index: number, move: RoomMove) => 
   });
 }
 
-export async function sendMove(code: string, index: number, uid: string, f: [number, number], t: [number, number]) {
-  await set(ref(database(), `rooms/${code}/moves/${index}`), { f, t, by: uid });
+export async function sendMove(
+  code: string,
+  index: number,
+  uid: string,
+  f: [number, number],
+  t: [number, number],
+  promotion?: string | null
+) {
+  const mv: RoomMove = { f, t, by: uid };
+  if (promotion) mv.p = promotion;
+  await set(ref(database(), `rooms/${code}/moves/${index}`), mv);
 }
 
 export async function sendResult(code: string, uid: string, result: Color | 'draw', reason: string) {

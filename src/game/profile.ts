@@ -4,6 +4,10 @@ export type Settings = {
   sound: boolean;
   cinematic: boolean;
   volume: number;
+  /** Tahta kenarında a–h / 1–8 koordinatları */
+  coords: boolean;
+  /** Bot ve aynı ekran maçları için süre kontrolü: 'none' | '1+0' | '3+2' | '10+0' */
+  clock: string;
 };
 
 export type Profile = {
@@ -49,7 +53,7 @@ export function defaultProfile(): Profile {
     ownedBoards: ['klasik'],
     equippedPieces: 'klasik',
     equippedBoards: 'klasik',
-    settings: { sound: true, cinematic: true, volume: 0.7 },
+    settings: { sound: true, cinematic: true, volume: 0.7, coords: true, clock: 'none' },
     updatedAt: 0
   };
 }

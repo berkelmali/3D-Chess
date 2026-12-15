@@ -20,7 +20,9 @@ Kısayollar: **F11** tam ekran, **H** arayüzü gizle, **F12** geliştirici kons
 - Açılış ekranı: Oyna, Mağaza, Profil, Çok Oyunculu, Giriş Yap / Kayıt Ol, Ayarlar, Hakkında, Çıkış.
 - 6 bot (400–2400 Elo). Botlar oyunun kendi satranç motoruyla (`src/game/chessAI.js`) arka planda düşünür.
 - Şah uyarısı: şah çekildiği sürece ekranda kalır; şah çekilen şahın altı kırmızı yanıp söner.
-- Mat, pat, üç kez tekrar, 50 hamle kuralı ve yetersiz taş ile beraberlik.
+- Tam satranç kuralları: geçerken alma (en passant), terfide vezir/kale/fil/at seçimi, mat, pat, üç kez tekrar, 50 hamle kuralı ve yetersiz taş ile beraberlik.
+- v1.6: satranç saati (1 dk, 3+2, 10 dk), aynı ekranda 2 kişi, tahta koordinatları ve son hamle vurgusu, yeni sürüm bildirimi.
+- v1.6: maç sonu analizi (isabet yüzdesi, hamle sınıfları, değerlendirme grafiği ve çevrimdışı Türkçe anlatıcı). İnternet veya API anahtarı gerekmez.
 - Hamle listesi (satranç notasyonu), alınan taşlar ve malzeme farkı, İpucu, Geri Al, Teslim Ol.
 - Altın ve puan (Elo): maç kazanınca altın gelir, ilk galibiyette ×2. İpucu / geri al kullanılırsa ödül yarıya iner.
 - Mağaza: 11 taş seti, 10 tahta, 4 tema paketi (Mısır, Viking, Japon, Maya). Misafirde ilerleme bilgisayarda, hesapta bulutta saklanır.

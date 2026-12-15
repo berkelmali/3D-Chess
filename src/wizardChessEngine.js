@@ -2,7 +2,7 @@ import * as THREE_NS from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { findBestMove, moveToSAN, positionKey, insufficientMaterial } from './game/chessAI.js';
+import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList } from './game/chessAI.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
 /** @type {any} */
@@ -1494,9 +1494,12 @@ export function initWizardChess() {
     let cinematicCaptures = true;
     let positionKeys = [];        // üç kez tekrar tespiti
     let halfmoveClock = 0;        // 50 hamle kuralı
+    let enPassantTarget = null;   // geçerken alma karesi {r,c}: son hamle iki kare piyon ilerlemesiyse
+    let pendingPromotion = null;  // oyuncunun terfi seçimi beklenen hamlesi
     let halfmoveHistory = [];
     let resultEmitted = false;
     let lastCheckKey = '';
+    let hotseatMode = false;      // aynı ekranda 2 oyuncu: bot yok, iki renk de oynanır
     let onlineMode = false;       // online maç: bot yok, rakip hamleleri ağdan gelir
     const remoteMoveQueue = [];
 
@@ -1548,7 +1551,8 @@ export function initWizardChess() {
       const request = {
         cells: boardCells(),
         turn: currentTurn,
-        history: moveHistory.map((h) => ({ cells: h.snapshot.cells, turn: h.snapshot.currentTurn }))
+        ep: enPassantTarget,
+        history: moveHistory.map((h) => ({ cells: h.snapshot.cells, turn: h.snapshot.currentTurn, ep: h.snapshot.enPassantTarget }))
       };
       return new Promise((resolve) => {
         if (aiWorker) {
@@ -1803,6 +1807,7 @@ export function initWizardChess() {
         scriptCursor,
         scriptedGameActive,
         scriptDeviated,
+        enPassantTarget,
         cells: boardState.map((row) =>
           row.map((p) => (p ? { type: p.type, color: p.color, hasMoved: Boolean(p.hasMoved) } : null))
         )
@@ -1839,6 +1844,12 @@ export function initWizardChess() {
       isAnimatingMove = false;
       currentTurn = snap.currentTurn;
       gameOver = snap.gameOver;
+      enPassantTarget = snap.enPassantTarget || null;
+      pendingPromotion = null;
+      setTimeout(() => {
+        const prev = moveHistory[moveHistory.length - 1];
+        setLastMoveHighlight(prev ? prev.move : null);
+      }, 0);
       capturedByWhite = snap.capturedByWhite;
       capturedByBlack = snap.capturedByBlack;
       if (typeof snap.scriptCursor === 'number') {
@@ -1900,6 +1911,9 @@ export function initWizardChess() {
       aiRequestSeq++;
       positionKeys = [];
       halfmoveClock = 0;
+      enPassantTarget = null;
+      setLastMoveHighlight(null);
+      pendingPromotion = null;
       halfmoveHistory = [];
       resultEmitted = false;
       lastCheckKey = '';
@@ -1919,7 +1933,7 @@ export function initWizardChess() {
         setCameraForSide(viewSide, false);
       }
 
-      positionKeys.push(positionKey(boardCells(), currentTurn));
+      positionKeys.push(positionKey(boardCells(), currentTurn, enPassantTarget));
       renderer.shadowMap.needsUpdate = true;
       updateTurnUI();
       if (typeof updateScriptBarUI === 'function') updateScriptBarUI();
@@ -2089,6 +2103,20 @@ export function initWizardChess() {
         }
       }
 
+      // Geçerken alma: yalnızca motor da yasal sayıyorsa (açmaz kontrolü dahil)
+      if (piece.type === 'pawn' && enPassantTarget && piece.color === currentTurn) {
+        const dir = piece.color === 'w' ? -1 : 1;
+        const ep = enPassantTarget;
+        if (r + dir === ep.r && Math.abs(c - ep.c) === 1) {
+          try {
+            const ok = legalMoveList(boardCells(), currentTurn, ep).some(
+              (m) => m.enPassant && m.fromR === r && m.fromC === c && m.toR === ep.r && m.toC === ep.c
+            );
+            if (ok) legal.push({ r: ep.r, c: ep.c, capture: true, enPassant: true });
+          } catch (e) {}
+        }
+      }
+
       return legal;
     }
 
@@ -2153,6 +2181,74 @@ export function initWizardChess() {
     }
 
     // =========================================================================
+    // Son hamle vurgusu ve tahta koordinatları (a–h / 1–8)
+    // =========================================================================
+    const lastMoveGroup = new THREE.Group();
+    scene.add(lastMoveGroup);
+    const lastMoveGeo = new THREE.PlaneGeometry(BOARD_SQ_SIZE * 0.97, BOARD_SQ_SIZE * 0.97);
+    lastMoveGeo.rotateX(-Math.PI / 2);
+    const lastMoveMat = new THREE.MeshBasicMaterial({
+      color: 0xf2c14e,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false
+    });
+    function setLastMoveHighlight(mv) {
+      try {
+        lastMoveGroup.clear();
+        if (!mv) return;
+        for (const [r, c] of [[mv.fromR, mv.fromC], [mv.toR, mv.toC]]) {
+          const m = new THREE.Mesh(lastMoveGeo, lastMoveMat);
+          const p = boardToWorld(r, c);
+          m.position.set(p.x, BOARD_SURFACE_Y + 0.004, p.z);
+          m.renderOrder = 2;
+          lastMoveGroup.add(m);
+        }
+      } catch (e) {
+        // sahne henüz kurulmadıysa (açılış) yok say
+      }
+    }
+
+    const coordGroup = new THREE.Group();
+    scene.add(coordGroup);
+    function makeCoordSprite(text) {
+      const cv = document.createElement('canvas');
+      cv.width = 64;
+      cv.height = 64;
+      const g = cv.getContext('2d');
+      g.font = 'bold 44px Georgia, serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.shadowColor = 'rgba(0,0,0,0.9)';
+      g.shadowBlur = 6;
+      g.fillStyle = '#f5d76e';
+      g.fillText(text, 32, 34);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+      sp.scale.set(0.085, 0.085, 0.085);
+      return sp;
+    }
+    (function buildCoords() {
+      const edge = 4.0 * BOARD_SQ_SIZE + 0.13;
+      const y = BOARD_SURFACE_Y + 0.03;
+      for (let i = 0; i < 8; i++) {
+        const file = 'abcdefgh'[i];
+        for (const zs of [-1, 1]) {
+          const sp = makeCoordSprite(file);
+          sp.position.set((i - 3.5) * BOARD_SQ_SIZE, y, zs * edge);
+          coordGroup.add(sp);
+        }
+        const rank = String(8 - i);
+        for (const xs of [-1, 1]) {
+          const sp = makeCoordSprite(rank);
+          sp.position.set(xs * edge, y, (i - 3.5) * BOARD_SQ_SIZE);
+          coordGroup.add(sp);
+        }
+      }
+    })();
+
+    // =========================================================================
     // Stone Shatter Debris Physics (Shared VBO to avoid mid-attack GPU buffer allocation)
     // =========================================================================
     const sharedShardGeo = new THREE.DodecahedronGeometry(1, 0);
@@ -2212,7 +2308,7 @@ export function initWizardChess() {
       if (!piece || isAnimatingMove || gameOver) return false;
       if (piece.color !== currentTurn) return false;
 
-      const targetOnDest = boardState[toR]?.[toC];
+      let targetOnDest = boardState[toR]?.[toC];
       // Strictly forbid friendly fire (a piece can never move onto or attack a piece of the same color)
       if (targetOnDest && targetOnDest.color === piece.color) {
         return false;
@@ -2229,9 +2325,18 @@ export function initWizardChess() {
         preMoveHighlightTask = null;
       }
 
+      const isPromotionMove = piece.type === 'pawn' && (toR === 0 || toR === 7);
+      const promotionType = isPromotionMove
+        ? ['queen', 'rook', 'bishop', 'knight'].includes(options.promotion) ? options.promotion : 'queen'
+        : null;
+      const isEnPassant =
+        piece.type === 'pawn' && fromC !== toC && !targetOnDest && enPassantTarget &&
+        enPassantTarget.r === toR && enPassantTarget.c === toC;
+      pendingPromotion = null;
+
       let sanBase = '';
       try {
-        sanBase = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC).replace(/[+#]$/, '');
+        sanBase = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC, enPassantTarget, promotionType).replace(/[+#]$/, '');
       } catch (e) {}
 
       // Save board state snapshot (including pre-move scriptCursor & scriptDeviated) so Left Arrow / [ can step backward & re-record
@@ -2244,10 +2349,34 @@ export function initWizardChess() {
           fromC,
           toR,
           toC,
-          capture: Boolean(targetOnDest),
-          promotion: options.promotion || 'queen'
+          capture: Boolean(targetOnDest) || Boolean(isEnPassant),
+          promotion: promotionType,
+          enPassant: Boolean(isEnPassant)
         }
       });
+
+      // Geçerken alma: alınan piyon, saldırı animasyonu normal çalışsın diye hedef kareye kayar
+      if (isEnPassant) {
+        const victim = boardState[fromR][toC];
+        if (victim && victim.type === 'pawn' && victim.color !== piece.color) {
+          boardState[fromR][toC] = null;
+          boardState[toR][toC] = victim;
+          victim.r = toR;
+          victim.c = toC;
+          if (victim.mesh) {
+            const from3 = victim.mesh.position.clone();
+            const to3 = boardToWorld(toR, toC);
+            let tt = 0;
+            activeMoveTweens.push((dt) => {
+              tt = Math.min(1, tt + dt / 0.22);
+              const e = tt * tt * (3 - 2 * tt);
+              victim.mesh.position.set(from3.x + (to3.x - from3.x) * e, BOARD_SURFACE_Y + Math.sin(tt * Math.PI) * 0.04, from3.z + (to3.z - from3.z) * e);
+              return tt >= 1;
+            });
+          }
+          targetOnDest = victim;
+        }
+      }
 
       // Advance scriptCursor if executing a scripted move or a manual move matching the script;
       // otherwise mark scriptDeviated = true and exit scriptedGameActive so the user takes over cleanly
@@ -2639,10 +2768,10 @@ export function initWizardChess() {
           playPieceClip(castleRook, 'Idle', true, 0.18);
         }
 
-        // Pawn Promotion to Queen
-        if (piece.type === 'pawn' && (toR === 0 || toR === 7)) {
+        // Piyon terfisi (seçilen taşa)
+        if (isPromotionMove) {
           scene.remove(piece.mesh);
-          const promoted = instantiatePiece('queen', piece.color, toR, toC);
+          const promoted = instantiatePiece(promotionType || 'queen', piece.color, toR, toC);
           promoted.hasMoved = true;
           boardState[toR][toC] = promoted;
         } else {
@@ -2669,11 +2798,14 @@ export function initWizardChess() {
         isAnimatingMove = false;
         halfmoveHistory.push(halfmoveClock);
         halfmoveClock = didCapture || piece.type === 'pawn' ? 0 : halfmoveClock + 1;
-        positionKeys.push(positionKey(boardCells(), currentTurn));
+        enPassantTarget =
+          piece.type === 'pawn' && Math.abs(toR - fromR) === 2 ? { r: (fromR + toR) / 2, c: fromC } : null;
+        positionKeys.push(positionKey(boardCells(), currentTurn, enPassantTarget));
         let sanFinal = sanBase;
         if (isKingInCheck(currentTurn, boardState)) {
           sanFinal += getAllLegalMoves(currentTurn).length === 0 ? '#' : '+';
         }
+        setLastMoveHighlight({ fromR, fromC, toR, toC });
         emitGameEvent('wc:move', {
           san: sanFinal,
           color: piece.color,
@@ -2683,7 +2815,9 @@ export function initWizardChess() {
           capture: didCapture,
           capturedType: captured ? captured.type : null,
           castle: isCastling,
-          promotion: piece.type === 'pawn' && (toR === 0 || toR === 7),
+          promotion: isPromotionMove,
+          promotionType,
+          enPassant: Boolean(isEnPassant),
           ply: moveHistory.length
         });
         updateTurnUI();
@@ -3001,7 +3135,7 @@ export function initWizardChess() {
           let mv = chosen;
           if (!mv) mv = chooseSmartAIMove(currentTurn);
           if (!mv) return;
-          if (!executeChessMove(mv.fromR, mv.fromC, mv.toR, mv.toC)) {
+          if (!executeChessMove(mv.fromR, mv.fromC, mv.toR, mv.toC, { promotion: mv.promotion || 'queen' })) {
             const fb = chooseSmartAIMove(currentTurn);
             if (fb) executeChessMove(fb.fromR, fb.fromC, fb.toR, fb.toC);
           }
@@ -3012,10 +3146,11 @@ export function initWizardChess() {
 
     async function requestHint() {
       if (!gameActive || gameOver || isAnimatingMove || aiThinking || onlineMode) return null;
-      if (currentTurn !== playerColor) return null;
+      if (!hotseatMode && currentTurn !== playerColor) return null;
       const plyAtStart = moveHistory.length;
+      const turnAtStart = currentTurn;
       const mv = await computeMoveAsync({ depth: 64, time: 900, noise: 0, blunder: 0 });
-      if (!mv || moveHistory.length !== plyAtStart || currentTurn !== playerColor) return null;
+      if (!mv || moveHistory.length !== plyAtStart || currentTurn !== turnAtStart) return null;
       selectedSquare = { r: mv.fromR, c: mv.fromC };
       validMoves = getLegalMovesForPiece(mv.fromR, mv.fromC);
       showSquareHighlights(mv.fromR, mv.fromC, validMoves.filter((m) => m.r === mv.toR && m.c === mv.toC));
@@ -3028,7 +3163,7 @@ export function initWizardChess() {
         aiTimer = null;
       }
       if (gameOver || isAnimatingMove || preMoveHighlightTask) return;
-      if (!gameActive || aiThinking || onlineMode) return;
+      if (!gameActive || aiThinking || onlineMode || hotseatMode) return;
       if (scriptedGameActive) return;
       if (gameMode !== 'single' || !aiAutoPlay) return;
 
@@ -3962,7 +4097,7 @@ export function initWizardChess() {
       } else {
         const turnLabel = `${sideName(currentTurn)} oynuyor`;
         const aiColor = playerColor === 'w' ? 'b' : 'w';
-        const isAiTurn = !scriptedGameActive && gameMode === 'single' && currentTurn === aiColor;
+        const isAiTurn = !hotseatMode && !scriptedGameActive && gameMode === 'single' && currentTurn === aiColor;
         if (inCheck) {
           turnText.textContent = `${turnLabel} — ŞAH!`;
         } else if (isAiTurn && gameActive) {
@@ -3982,7 +4117,7 @@ export function initWizardChess() {
       }
 
       if (modeBadge) {
-        modeBadge.textContent = playerColor === 'w' ? 'Beyaz taşlar' : 'Siyah taşlar';
+        modeBadge.textContent = hotseatMode ? '2 kişi' : playerColor === 'w' ? 'Beyaz taşlar' : 'Siyah taşlar';
       }
       void btnAiMove; void btnSideToggle; void roomPill; void capturedTray;
       if (typeof updateScriptBarUI === 'function') updateScriptBarUI();
@@ -4004,11 +4139,11 @@ export function initWizardChess() {
       if (moveDist > 6) return;
       if (isAnimatingMove || gameOver) return;
       if (!gameActive || aiThinking) return;
-      if (gameMode === 'single' && currentTurn !== playerColor) return;
+      if (!hotseatMode && gameMode === 'single' && currentTurn !== playerColor) return;
 
       // Enforce turn ownership in Multiplayer, and in Single Player only block while AI auto-move timer is actively pending
-      if (gameMode === 'multi' && currentTurn !== playerColor) return;
-      if (!scriptedGameActive && gameMode === 'single' && currentTurn !== playerColor && aiTimer !== null) return;
+      if (!hotseatMode && gameMode === 'multi' && currentTurn !== playerColor) return;
+      if (!hotseatMode && !scriptedGameActive && gameMode === 'single' && currentTurn !== playerColor && aiTimer !== null) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -4065,6 +4200,13 @@ export function initWizardChess() {
             (m.castle && m.r === clickedR && m.rookFromC === clickedC)
         );
         if (move) {
+          const mover = boardState[selectedSquare.r][selectedSquare.c];
+          if (mover && mover.type === 'pawn' && (move.r === 0 || move.r === 7)) {
+            // Terfi: oyuncuya hangi taşa terfi edeceğini sor
+            pendingPromotion = { fromR: selectedSquare.r, fromC: selectedSquare.c, toR: move.r, toC: move.c, color: mover.color };
+            emitGameEvent('wc:promotion-request', { ...pendingPromotion });
+            return;
+          }
           executeChessMove(selectedSquare.r, selectedSquare.c, move.r, move.c);
           return;
         }
@@ -4973,6 +5115,7 @@ export function initWizardChess() {
     window.wizardChess.enterMenu = (kind = 'menu') => {
       aiRequestSeq++;
       onlineMode = false;
+      hotseatMode = false;
       remoteMoveQueue.length = 0;
       aiThinking = false;
       gameActive = false;
@@ -4990,9 +5133,10 @@ export function initWizardChess() {
       setMenuCamera(kind);
     };
 
-    window.wizardChess.startGame = ({ color = 'w', level = 4, cinematic = true, online = false } = {}) => {
+    window.wizardChess.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false } = {}) => {
       botLevel = level;
       onlineMode = Boolean(online);
+      hotseatMode = Boolean(hotseat) && !onlineMode;
       remoteMoveQueue.length = 0;
       cinematicCaptures = Boolean(cinematic);
       playerColor = color === 'b' ? 'b' : 'w';
@@ -5013,14 +5157,15 @@ export function initWizardChess() {
       if (!gameActive || gameOver) return false;
       gameOver = true;
       aiRequestSeq++;
-      emitResultOnce({ result: playerColor === 'w' ? 'b' : 'w', reason: 'resign' });
+      const loser = hotseatMode ? currentTurn : playerColor;
+      emitResultOnce({ result: loser === 'w' ? 'b' : 'w', reason: 'resign' });
       return true;
     };
 
     window.wizardChess.takeback = () => {
       if (!gameActive || gameOver || isAnimatingMove || aiThinking || onlineMode) return false;
       if (moveHistory.length === 0) return false;
-      let steps = currentTurn === playerColor ? 2 : 1;
+      let steps = hotseatMode ? 1 : currentTurn === playerColor ? 2 : 1;
       steps = Math.min(steps, moveHistory.length);
       let entry = null;
       for (let i = 0; i < steps; i++) {
@@ -5039,15 +5184,40 @@ export function initWizardChess() {
     window.wizardChess.requestHint = requestHint;
 
     // Online: rakibin hamlesi kuyruğa alınır, eldeki animasyon bitince oynatılır
-    window.wizardChess.applyRemoteMove = (fr, fc, tr, tc) => {
+    window.wizardChess.applyRemoteMove = (fr, fc, tr, tc, promo) => {
       if (!onlineMode) return false;
-      remoteMoveQueue.push([fr, fc, tr, tc]);
+      remoteMoveQueue.push([fr, fc, tr, tc, promo || 'queen']);
       return true;
+    };
+    // Oyuncunun terfi seçimi (arayüzdeki seçim penceresinden)
+    // Maç sonu analizi için: her hamleden önceki pozisyon + hamle, ve son pozisyon
+    window.wizardChess.getHistory = () => ({
+      positions: moveHistory.map((h) => ({
+        cells: h.snapshot.cells,
+        turn: h.snapshot.currentTurn,
+        ep: h.snapshot.enPassantTarget || null,
+        move: h.move
+      })),
+      final: { cells: boardCells(), turn: currentTurn, ep: enPassantTarget }
+    });
+    window.wizardChess.setCoordinates = (v) => {
+      coordGroup.visible = Boolean(v);
+    };
+    window.wizardChess.resolvePromotion = (type) => {
+      const pp = pendingPromotion;
+      pendingPromotion = null;
+      if (!pp || type == null) {
+        clearSquareHighlights();
+        selectedSquare = null;
+        validMoves = [];
+        return false;
+      }
+      return executeChessMove(pp.fromR, pp.fromC, pp.toR, pp.toC, { promotion: type });
     };
     function processRemoteMoves() {
       if (!onlineMode || !gameActive || gameOver || isAnimatingMove || remoteMoveQueue.length === 0) return;
-      const [fr, fc, tr, tc] = remoteMoveQueue.shift();
-      if (!executeChessMove(fr, fc, tr, tc)) {
+      const [fr, fc, tr, tc, promo] = remoteMoveQueue.shift();
+      if (!executeChessMove(fr, fc, tr, tc, { promotion: promo })) {
         console.warn('Online: rakip hamlesi uygulanamadı', fr, fc, tr, tc);
         emitGameEvent('wc:desync', { move: [fr, fc, tr, tc] });
       }
@@ -5100,8 +5270,11 @@ export function initWizardChess() {
       aiThinking,
       animating: isAnimatingMove,
       online: onlineMode,
+      hotseat: hotseatMode,
       remoteQueue: remoteMoveQueue.length,
       resultEmitted,
+      enPassantTarget,
+      pendingPromotion,
       cells: boardCells()
     });
 
