@@ -2193,10 +2193,20 @@ export function initWizardChess() {
       opacity: 0.32,
       depthWrite: false
     });
+    function clearAnnotationsSafe() {
+      try {
+        clearAnnotations();
+      } catch (e) {
+        // açılışta henüz tanımlı değil
+      }
+    }
     function setLastMoveHighlight(mv) {
       try {
         lastMoveGroup.clear();
-        if (!mv) return;
+        if (!mv) {
+          clearAnnotationsSafe();
+          return;
+        }
         for (const [r, c] of [[mv.fromR, mv.fromC], [mv.toR, mv.toC]]) {
           const m = new THREE.Mesh(lastMoveGeo, lastMoveMat);
           const p = boardToWorld(r, c);
@@ -2805,7 +2815,8 @@ export function initWizardChess() {
         if (isKingInCheck(currentTurn, boardState)) {
           sanFinal += getAllLegalMoves(currentTurn).length === 0 ? '#' : '+';
         }
-        setLastMoveHighlight({ fromR, fromC, toR, toC });
+        clearAnnotationsSafe();
+      setLastMoveHighlight({ fromR, fromC, toR, toC });
         emitGameEvent('wc:move', {
           san: sanFinal,
           color: piece.color,
@@ -4134,7 +4145,101 @@ export function initWizardChess() {
       pointerDownPos = { x: e.clientX, y: e.clientY };
     });
 
+    // ---- Sağ tıkla kare işaretleme ve ok çizme (sadece görsel, oyuna etkisi yok) ----
+    const annotGroup = new THREE.Group();
+    scene.add(annotGroup);
+    const annotations = new Map(); // key -> mesh
+    const annotMarkMat = new THREE.MeshBasicMaterial({ color: 0xe0483e, transparent: true, opacity: 0.5, depthWrite: false });
+    const annotArrowMat = new THREE.MeshBasicMaterial({ color: 0xf2a33a, transparent: true, opacity: 0.82, depthWrite: false });
+    const annotSquareGeo = new THREE.PlaneGeometry(BOARD_SQ_SIZE * 0.97, BOARD_SQ_SIZE * 0.97).rotateX(-Math.PI / 2);
+    function squareAtEvent(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(boardSquareMeshes, false);
+      const o = hits[0] && hits[0].object;
+      return o && o.userData && o.userData.isSquare ? { r: o.userData.r, c: o.userData.c } : null;
+    }
+    function makeArrowMesh(a, b) {
+      const p1 = boardToWorld(a.r, a.c);
+      const p2 = boardToWorld(b.r, b.c);
+      const dx = p2.x - p1.x;
+      const dz = p2.z - p1.z;
+      const len = Math.hypot(dx, dz);
+      const head = BOARD_SQ_SIZE * 0.42;
+      const w = BOARD_SQ_SIZE * 0.16;
+      const L = len - BOARD_SQ_SIZE * 0.18;
+      const sh = new THREE.Shape();
+      // ok, +x yönünde çizilir, sonra döndürülür
+      sh.moveTo(0, -w / 2);
+      sh.lineTo(L - head, -w / 2);
+      sh.lineTo(L - head, -head * 0.6);
+      sh.lineTo(L, 0);
+      sh.lineTo(L - head, head * 0.6);
+      sh.lineTo(L - head, w / 2);
+      sh.lineTo(0, w / 2);
+      sh.closePath();
+      const geo = new THREE.ShapeGeometry(sh);
+      geo.rotateX(-Math.PI / 2); // shape y -> -z
+      const m = new THREE.Mesh(geo, annotArrowMat);
+      m.position.set(p1.x, BOARD_SURFACE_Y + 0.012, p1.z);
+      m.rotation.y = Math.atan2(-dz, dx);
+      m.renderOrder = 4;
+      return m;
+    }
+    function toggleAnnotation(a, b) {
+      const key = b ? `${a.r}${a.c}-${b.r}${b.c}` : `${a.r}${a.c}`;
+      const old = annotations.get(key);
+      if (old) {
+        annotGroup.remove(old);
+        if (b) old.geometry.dispose();
+        annotations.delete(key);
+        return;
+      }
+      let m;
+      if (b) m = makeArrowMesh(a, b);
+      else {
+        m = new THREE.Mesh(annotSquareGeo, annotMarkMat);
+        const p = boardToWorld(a.r, a.c);
+        m.position.set(p.x, BOARD_SURFACE_Y + 0.008, p.z);
+        m.renderOrder = 3;
+      }
+      annotGroup.add(m);
+      annotations.set(key, m);
+    }
+    function clearAnnotations() {
+      for (const [k, m] of annotations) {
+        annotGroup.remove(m);
+        if (k.includes('-')) m.geometry.dispose();
+      }
+      annotations.clear();
+    }
+    let annotStart = null;
+    let annotPrevOrbit = true;
+    renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && annotations.size) clearAnnotations();
+      if (e.button !== 2 || !gameActive) return;
+      annotStart = squareAtEvent(e);
+      if (annotStart) {
+        annotPrevOrbit = orbitControls.enabled;
+        orbitControls.enabled = false;
+      } // tahtadan başlayan sağ sürükleme kaydırma değil, ok çizer
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (e.button !== 2 || !annotStart) return;
+      const start = annotStart;
+      annotStart = null;
+      orbitControls.enabled = annotPrevOrbit;
+      const end = squareAtEvent(e);
+      if (!end) return;
+      if (end.r === start.r && end.c === start.c) toggleAnnotation(start, null);
+      else toggleAnnotation(start, end);
+    });
+
     renderer.domElement.addEventListener('pointerup', (e) => {
+      if (e.button !== 0) return;
       const moveDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
       if (moveDist > 6) return;
       if (isAnimatingMove || gameOver) return;
@@ -5275,6 +5380,7 @@ export function initWizardChess() {
       resultEmitted,
       enPassantTarget,
       pendingPromotion,
+      annotations: annotations.size,
       cells: boardCells()
     });
 

@@ -488,3 +488,77 @@ export const HOTSEAT_BOT: Bot = {
   quote: 'Sıra sende, büyücü.',
   description: 'İki kişi aynı bilgisayarda sırayla oynar. Altın ve puan kazanılmaz.'
 };
+
+// ---------------------------------------------------------------------------
+// Hikâye modu: Dört Diyarın Ustası
+// ---------------------------------------------------------------------------
+export type StoryRealm = {
+  themeId: string;
+  name: string;
+  subtitle: string;
+  intro: string;
+  outro: string;
+  reward: number;
+  opponents: Bot[];
+};
+
+const sb = (o: Omit<Bot, 'description'> & { description?: string }): Bot => ({ description: '', ...o });
+
+export const STORY: StoryRealm[] = [
+  {
+    themeId: 'egypt',
+    name: 'Kumların Diyarı',
+    subtitle: 'Mısır',
+    intro:
+      'Katedralin büyük aynası çatladı ve dört diyarın kapısı açıldı. İlk kapının ardında Nil kıyısında uyuyan bir piramit var. Firavunun rahipleri yabancı bir büyücüye tahtlarını kolay kolay bırakmaz.',
+    outro: 'Firavun Ahmose diz çöktü. Karnak tapınağının taşları artık senin tahtanda parlıyor.',
+    reward: 150,
+    opponents: [
+      sb({ id: 'story-egypt-1', level: 1, name: 'Kâtip Nefer', title: 'Papirüs Muhafızı', elo: 450, avatar: '📜', color: '#e0b13a', reward: 20, quote: 'Hamlelerini papirüse yazacağım, tabii unutmazsam.' }),
+      sb({ id: 'story-egypt-2', level: 2, name: 'Rahibe Meritaten', title: 'Güneş Tapınağı Rahibesi', elo: 750, avatar: '☀️', color: '#e0b13a', reward: 35, quote: 'Ra her şeyi görür. Ben de senin hatalarını.' }),
+      sb({ id: 'story-egypt-3', level: 3, name: 'Firavun Ahmose', title: 'Diyarın Efendisi', elo: 1100, avatar: '☥', color: '#e0b13a', reward: 60, quote: 'Piramidim binlerce yıl dayandı. Şahım da dayanacak.' })
+    ]
+  },
+  {
+    themeId: 'viking',
+    name: 'Buz ve Rün Diyarı',
+    subtitle: 'Viking',
+    intro:
+      'İkinci kapı dondurucu bir fiyorda açılıyor. Uzun gemilerin başında rün taşları parlıyor. Kuzeyliler satrancı balta kadar ciddiye alır ve kaybetmeyi hiç sevmez.',
+    outro: 'Jarl Ragnhild kılıcını sana uzattı. Rün taşları artık senin emrinde.',
+    reward: 200,
+    opponents: [
+      sb({ id: 'story-viking-1', level: 2, name: 'Kürekçi Bjorn', title: 'Uzun Gemi Tayfası', elo: 800, avatar: '🛶', color: '#7aa6c2', reward: 35, quote: 'Fırtınada kürek çektim, sen beni mi korkutacaksın?' }),
+      sb({ id: 'story-viking-2', level: 3, name: 'Kâhin Sigrun', title: 'Rünleri Okuyan', elo: 1150, avatar: 'ᚱ', color: '#7aa6c2', reward: 50, quote: 'Rünler senin üçüncü hamleni çoktan söyledi.' }),
+      sb({ id: 'story-viking-3', level: 4, name: 'Jarl Ragnhild', title: 'Fiyordun Hükümdarı', elo: 1500, avatar: '🪓', color: '#7aa6c2', reward: 80, quote: 'Valhalla cesur oynayanları bekler. Korkakları değil.' })
+    ]
+  },
+  {
+    themeId: 'japan',
+    name: 'Kiraz Çiçeği Diyarı',
+    subtitle: 'Japon',
+    intro:
+      'Üçüncü kapının ardında sisli dağlar ve kırmızı bir tapınak kapısı var. Buranın ustaları sabırla bekler, tek bir hatanı görür ve affetmez.',
+    outro: 'Şogun Takeda kılıcını kınına soktu ve eğildi. Kyoto bahçesi artık seni bekliyor.',
+    reward: 250,
+    opponents: [
+      sb({ id: 'story-japan-1', level: 3, name: 'Ninja Kaede', title: 'Gölgelerin Kızı', elo: 1200, avatar: '🥷', color: '#d9534f', reward: 50, quote: 'Atımı nereden geldiğini görmeden kaybedeceksin.' }),
+      sb({ id: 'story-japan-2', level: 4, name: 'Samuray Hideo', title: 'Kılıç Ustası', elo: 1550, avatar: '⚔️', color: '#d9534f', reward: 70, quote: 'Tek bir kesik yeter. Tek bir hata da öyle.' }),
+      sb({ id: 'story-japan-3', level: 5, name: 'Şogun Takeda', title: 'Adaların Efendisi', elo: 1900, avatar: '🏯', color: '#d9534f', reward: 110, quote: 'Bin yıllık strateji kitapları benim cebimde.' })
+    ]
+  },
+  {
+    themeId: 'maya',
+    name: 'Yeşim Ormanı Diyarı',
+    subtitle: 'Maya',
+    intro:
+      'Son kapı yeşim taşından bir piramidin tepesinde açılıyor. Tüylü Yılan Kukulkan dört diyarın en eski büyücüsü. Aynayı tamir etmenin tek yolu onu yenmek.',
+    outro: 'Kukulkan kanatlarını açtı ve ayna yeniden bütünleşti. Artık Dört Diyarın Ustası sensin.',
+    reward: 400,
+    opponents: [
+      sb({ id: 'story-maya-1', level: 4, name: 'Avcı Ix Chel', title: 'Jaguar Savaşçısı', elo: 1550, avatar: '🐆', color: '#3fae7a', reward: 70, quote: 'Ormanda iz bırakmadan avlanırım.' }),
+      sb({ id: 'story-maya-2', level: 5, name: 'Yıldızbilimci Pakal', title: 'Takvimin Bekçisi', elo: 1950, avatar: '🌌', color: '#3fae7a', reward: 100, quote: 'Takvim senin yenilgini bugüne yazmış.' }),
+      sb({ id: 'story-maya-3', level: 6, name: 'Kukulkan', title: 'Tüylü Yılan', elo: 2400, avatar: '🐍', color: '#3fae7a', reward: 160, quote: 'Ben bu tahtayı daha yıldızlar doğmadan biliyordum.' })
+    ]
+  }
+];

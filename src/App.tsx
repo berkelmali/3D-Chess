@@ -15,16 +15,17 @@ import {
   THEME_BUNDLE_DISCOUNT,
   CLOCKS,
   HOTSEAT_BOT,
+  STORY,
   type Bot
 } from './game/data';
-import { analyzeGame, CLASS_INFO, fmtEval, winPercent, type Analysis } from './game/analysis';
+import { analyzeGame, createRunner, CLASS_INFO, fmtEval, winPercent, type Analysis } from './game/analysis';
 import { boardThumbnail } from './game/themes.js';
 import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, type Profile } from './game/profile';
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -44,6 +45,51 @@ function fmtClock(ms: number) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
+function buildPgn(sans: string[], o: { white: string; black: string; winner: 'w' | 'b' | 'draw' | null; event: string }) {
+  const res = o.winner === 'w' ? '1-0' : o.winner === 'b' ? '0-1' : o.winner === 'draw' ? '1/2-1/2' : '*';
+  const d = new Date();
+  const date = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+  const esc = (v: string) => v.replace(/["\\]/g, '');
+  const head = [
+    `[Event "${esc(o.event)}"]`,
+    `[Site "Wizard Chess 3D"]`,
+    `[Date "${date}"]`,
+    `[White "${esc(o.white)}"]`,
+    `[Black "${esc(o.black)}"]`,
+    `[Result "${res}"]`
+  ].join('\n');
+  const body: string[] = [];
+  sans.forEach((san, i) => body.push(i % 2 === 0 ? `${i / 2 + 1}. ${san}` : san));
+  body.push(res);
+  const lines: string[] = [];
+  let line = '';
+  for (const t of body) {
+    if ((line + ' ' + t).trim().length > 80) {
+      lines.push(line.trim());
+      line = t;
+    } else line += ' ' + t;
+  }
+  if (line.trim()) lines.push(line.trim());
+  return `${head}\n\n${lines.join('\n')}\n`;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
 const PROMO_OPTIONS: { type: string; label: string }[] = [
   { type: 'queen', label: 'Vezir' },
   { type: 'rook', label: 'Kale' },
@@ -52,7 +98,7 @@ const PROMO_OPTIONS: { type: string; label: string }[] = [
 ];
 import { play, setSoundEnabled, setVolume } from './game/sound';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'game';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game';
 type MoveEntry = { san: string; color: 'w' | 'b'; capturedType: string | null };
 type GameResult = {
   outcome: 'win' | 'loss' | 'draw';
@@ -61,6 +107,7 @@ type GameResult = {
   ratingDelta: number;
   newRating: number;
   winner: 'w' | 'b' | 'draw';
+  storyNote?: string;
   firstWin: boolean;
   assisted: boolean;
 };
@@ -151,6 +198,15 @@ export default function App() {
   const [analysis, setAnalysis] = useState<{ status: 'running' | 'done' | 'error'; done: number; total: number; data?: Analysis } | null>(null);
   const analysisSeqRef = useRef(0);
   const [update, setUpdate] = useState<{ tag: string; url: string } | null>(null);
+  // Hikâye modu
+  const [storyCtx, setStoryCtx] = useState<{ realm: number; idx: number } | null>(null);
+  const storyRef = useRef(storyCtx);
+  storyRef.current = storyCtx;
+  const [storyRealm, setStoryRealm] = useState(0);
+  // Canlı değerlendirme çubuğu
+  const [evalNow, setEvalNow] = useState<{ score: number; mate: number | null } | null>(null);
+  const evalRunnerRef = useRef<ReturnType<typeof createRunner> | null>(null);
+  const evalSeqRef = useRef(0);
   const assistRef = useRef(false);
   const gameIdRef = useRef(0);
   const resultHandledRef = useRef(-1);
@@ -483,9 +539,33 @@ export default function App() {
       const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
       const delta = eloDelta(p.rating, b.elo, score, p.games);
       const newRating = Math.max(100, p.rating + delta);
+      // Hikâye ilerlemesi
+      const sc = storyRef.current;
+      let storyNote: string | undefined;
+      let storyBonus = 0;
+      let storyUnlock: { pieces: string; board: string } | null = null;
+      let storyProgress: [string, number] | null = null;
+      if (sc) {
+        const realm = STORY[sc.realm];
+        const th = THEMES.find((t) => t.id === realm.themeId);
+        const had = p.story?.[realm.themeId] || 0;
+        const last = sc.idx === realm.opponents.length - 1;
+        if (outcome === 'win') {
+          storyProgress = [realm.themeId, Math.max(had, sc.idx + 1)];
+          if (last && had < realm.opponents.length && th) {
+            storyBonus = realm.reward;
+            storyUnlock = { pieces: th.pieces, board: th.board };
+            storyNote = `${realm.outro} ${th.name} teması ve ${realm.reward} bonus altın senin!`;
+          } else if (!last) storyNote = `Sıradaki rakip açıldı: ${realm.opponents[sc.idx + 1].name}.`;
+          else storyNote = realm.outro;
+        } else storyNote = `${b.name} bu sefer kazandı. Tekrar dene, büyücü.`;
+      }
       updateProfile((prev) => ({
         ...prev,
-        gold: prev.gold + gold,
+        gold: prev.gold + gold + storyBonus,
+        story: storyProgress ? { ...(prev.story || {}), [storyProgress[0]]: storyProgress[1] } : prev.story || {},
+        ownedPieces: storyUnlock && !prev.ownedPieces.includes(storyUnlock.pieces) ? [...prev.ownedPieces, storyUnlock.pieces] : prev.ownedPieces,
+        ownedBoards: storyUnlock && !prev.ownedBoards.includes(storyUnlock.board) ? [...prev.ownedBoards, storyUnlock.board] : prev.ownedBoards,
         rating: newRating,
         peakRating: Math.max(prev.peakRating, newRating),
         games: prev.games + 1,
@@ -502,7 +582,7 @@ export default function App() {
         }
       }));
       setOppOffline(null);
-      setResult({ outcome, winner: d.result, reason: d.reason, gold, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
+      setResult({ outcome, winner: d.result, reason: d.reason, gold: gold + storyBonus, storyNote, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
       const delay = d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900;
       const gid = gameIdRef.current;
       window.setTimeout(() => {
@@ -583,6 +663,28 @@ export default function App() {
     if (engineReady) api().setCoordinates?.(profile.settings.coords !== false);
   }, [engineReady, profile.settings.coords]);
 
+  // Canlı değerlendirme çubuğu: her hamleden sonra konumu arka planda değerlendirir
+  const evalBarOn = Boolean(profile.settings.evalBar) && screen === 'game' && !isOnline;
+  useEffect(() => {
+    if (!evalBarOn) return;
+    const seq = ++evalSeqRef.current;
+    const t = window.setTimeout(() => {
+      const h = api().getHistory?.();
+      if (!h) return;
+      if (!evalRunnerRef.current) evalRunnerRef.current = createRunner();
+      evalRunnerRef.current.run(h.final, 450).then((r) => {
+        if (r && evalSeqRef.current === seq) setEvalNow({ score: r.score, mate: r.mate });
+      });
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [evalBarOn, moves.length]);
+  useEffect(() => {
+    if (!evalBarOn && evalRunnerRef.current) {
+      evalRunnerRef.current.dispose();
+      evalRunnerRef.current = null;
+    }
+  }, [evalBarOn]);
+
   // Yeni sürüm bildirimi (GitHub Releases)
   useEffect(() => {
     let alive = true;
@@ -654,6 +756,10 @@ export default function App() {
     setPromo(null);
     setAnalysis(null);
     setClockOn(null);
+    setStoryCtx(null);
+    storyRef.current = null;
+    setEvalNow(null);
+    evalSeqRef.current++;
     analysisSeqRef.current++;
     gameIdRef.current++;
     applyEquipped(profileRef.current);
@@ -685,7 +791,12 @@ export default function App() {
     setScreen(s);
   };
 
-  const startGame = (b: Bot = bot, choice: 'w' | 'b' | 'random' = colorChoice, online = false) => {
+  const startGame = (
+    b: Bot = bot,
+    choice: 'w' | 'b' | 'random' = colorChoice,
+    online = false,
+    story: { realm: number; idx: number } | null = null
+  ) => {
     if (!online) cleanupOnline();
     const hotseat = b.id === 'hotseat';
     const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
@@ -698,7 +809,11 @@ export default function App() {
     setAnalysis(null);
     analysisSeqRef.current++;
     gameIdRef.current++;
-    assistRef.current = false;
+    // Canlı değerlendirme çubuğu açıkken bot maçları "yardımlı" sayılır
+    assistRef.current = !online && !hotseat && Boolean(profileRef.current.settings.evalBar);
+    setStoryCtx(story);
+    storyRef.current = story;
+    setEvalNow(null);
     setBot(b);
     setPlayerColor(color);
     setMoves([]);
@@ -707,7 +822,10 @@ export default function App() {
     setShowResult(false);
     setConfirmResign(false);
     setThinking(false);
-    applyEquipped(profileRef.current);
+    if (story) {
+      const th = THEMES.find((t) => t.id === STORY[story.realm].themeId);
+      applyEquipped(profileRef.current, th?.pieces, th?.board);
+    } else applyEquipped(profileRef.current);
     setScreen('game');
     screenRef.current = 'game';
     botRef.current = b;
@@ -766,6 +884,18 @@ export default function App() {
     } catch {
       if (analysisSeqRef.current === seq) setAnalysis({ status: 'error', done: 0, total: 0 });
     }
+  };
+
+  const onCopyPgn = async () => {
+    const wName = isHotseat ? 'Beyaz oyuncu' : playerColor === 'w' ? profile.name : bot.name;
+    const bName = isHotseat ? 'Siyah oyuncu' : playerColor === 'b' ? profile.name : bot.name;
+    const pgn = buildPgn(
+      moves.map((m) => m.san),
+      { white: wName, black: bName, winner: result ? result.winner : null, event: storyCtx ? 'Hikâye Modu' : isOnline ? 'Online maç' : 'Bot maçı' }
+    );
+    (window as unknown as { __lastPgn?: string }).__lastPgn = pgn;
+    const ok = await copyText(pgn);
+    showToast(ok ? 'PGN panoya kopyalandı. Lichess veya chess.com analizine yapıştırabilirsin.' : 'PGN kopyalanamadı');
   };
 
   const closeAnalysis = () => {
@@ -1144,6 +1274,10 @@ export default function App() {
             <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
               <span className="menu-btn-icon">⚔</span> Oyna
               <span className="menu-btn-sub">Bot ya da arkadaşına karşı</span>
+            </button>
+            <button className="menu-btn story" id="btn-menu-story" onClick={() => openScreen('story')}>
+              <span className="menu-btn-icon">📖</span> Hikâye Modu
+              <span className="menu-btn-sub">Dört Diyarın Ustası</span>
             </button>
             <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
               <span className="menu-btn-icon">◆</span> Mağaza
@@ -1632,6 +1766,18 @@ export default function App() {
                 onChange={(e) => setSetting('coords', e.target.checked)}
               />
             </label>
+            <label className="toggle-row">
+              <span>
+                Canlı değerlendirme çubuğu
+                <small>Maç sırasında kimin önde olduğunu gösterir. Bot maçlarında ipucu sayılır, ödül yarıya iner.</small>
+              </span>
+              <input
+                type="checkbox"
+                id="set-evalbar"
+                checked={Boolean(profile.settings.evalBar)}
+                onChange={(e) => setSetting('evalBar', e.target.checked)}
+              />
+            </label>
             <div className="toggle-row">
               <span>Tam ekran (F11)</span>
               <button
@@ -1676,6 +1822,92 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* HİKÂYE MODU */}
+      {screen === 'story' &&
+        (() => {
+          const realm = STORY[storyRealm];
+          const th = THEMES.find((t) => t.id === realm.themeId);
+          const won = profile.story?.[realm.themeId] || 0;
+          const realmOpen = (i: number) => i === 0 || (profile.story?.[STORY[i - 1].themeId] || 0) >= STORY[i - 1].opponents.length;
+          const totalDone = STORY.filter((r) => (profile.story?.[r.themeId] || 0) >= r.opponents.length).length;
+          return (
+            <div className="page">
+              <div className="page-header">
+                <button className="back-btn" onClick={goMenu}>
+                  ← Geri
+                </button>
+                <h1>Dört Diyarın Ustası</h1>
+                <span className="story-progress">{totalDone}/4 diyar</span>
+              </div>
+              <div className="story-realms">
+                {STORY.map((r, i) => {
+                  const t = THEMES.find((x) => x.id === r.themeId);
+                  const open = realmOpen(i);
+                  const done = (profile.story?.[r.themeId] || 0) >= r.opponents.length;
+                  return (
+                    <button
+                      key={r.themeId}
+                      id={`realm-${r.themeId}`}
+                      className={`realm-card ${storyRealm === i ? 'selected' : ''} ${open ? '' : 'locked'} ${done ? 'done' : ''}`}
+                      style={{ ['--realm' as string]: t?.accent || '#d4af37' }}
+                      onClick={() => {
+                        if (!open) {
+                          play('error');
+                          showToast('Bu diyar, önceki diyarın efendisi yenilince açılır');
+                          return;
+                        }
+                        play('click');
+                        setStoryRealm(i);
+                      }}
+                    >
+                      <div className="realm-icon">{open ? t?.icon : '🔒'}</div>
+                      <div className="realm-name">{r.name}</div>
+                      <div className="realm-sub">
+                        {r.subtitle} • {done ? '✓ Tamamlandı' : `${profile.story?.[r.themeId] || 0}/${r.opponents.length}`}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="story-detail" style={{ ['--realm' as string]: th?.accent || '#d4af37' }}>
+                <p className="story-intro">{realm.intro}</p>
+                <div className="story-path">
+                  {realm.opponents.map((o, idx) => {
+                    const state = idx < won ? 'done' : idx === won ? 'next' : 'locked';
+                    const boss = idx === realm.opponents.length - 1;
+                    return (
+                      <div key={o.id} className={`story-node ${state} ${boss ? 'boss' : ''}`}>
+                        <div className="sn-avatar">{state === 'locked' ? '🔒' : o.avatar}</div>
+                        <div className="sn-info">
+                          <div className="sn-name">
+                            {o.name} {boss && <span className="badge boss">Diyar efendisi</span>}
+                          </div>
+                          <div className="sn-title">
+                            {o.title} • {o.elo} Elo • {o.reward} altın
+                          </div>
+                          {state !== 'locked' && <div className="sn-quote">“{o.quote}”</div>}
+                        </div>
+                        {state !== 'locked' && (
+                          <button
+                            className={`small-btn ${state === 'next' ? 'primary' : ''}`}
+                            id={`story-play-${idx}`}
+                            onClick={() => startGame(o, 'w', false, { realm: storyRealm, idx })}
+                          >
+                            {state === 'done' ? 'Tekrar oyna' : 'Düelloya başla'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="story-reward">
+                  Diyar ödülü: <b>{th?.name} teması</b> (taş + tahta) ve <b>{realm.reward}</b> bonus altın
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
       {/* ÇOK OYUNCULU (ONLINE, ODA KODU) */}
       {screen === 'multiplayer' && (
@@ -1870,7 +2102,7 @@ export default function App() {
             <button
               className="act-btn"
               id="btn-reset"
-              onClick={() => (isOnline ? undefined : startGame(bot, colorChoice))}
+              onClick={() => (isOnline ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
               disabled={isOnline}
               title="Aynı rakiple yeni oyun"
             >
@@ -1903,10 +2135,19 @@ export default function App() {
 
         <div id="hud-bottom">
           <div className="hint-pill" id="controls-hint">
-            <strong>Kontroller:</strong> Taşa tıkla, sonra hedef kareye • Sol sürükle: döndür • Sağ sürükle: kaydır • Tekerlek:
+            <strong>Kontroller:</strong> Taşa tıkla, sonra hedef kareye • Sol sürükle: döndür • Sağ tık: kare işaretle • Tahtada sağ sürükle: ok çiz, boşlukta: kaydır • Tekerlek:
             yakınlaş • WASD + R/F: serbest kamera • H: arayüzü gizle
           </div>
         </div>
+
+        {evalBarOn && (
+          <div className={`eval-bar ${playerColor === 'b' ? 'flip' : ''}`} id="eval-bar" title="Değerlendirme (beyaz açısından)">
+            <div className="eval-fill" style={{ height: `${evalNow ? winPercent(evalNow.mate !== null ? (evalNow.score > 0 ? 9999 : -9999) : evalNow.score) : 50}%` }} />
+            <span className={`eval-label ${evalNow && evalNow.score < 0 ? 'black' : ''}`} id="eval-label">
+              {evalNow ? fmtEval(evalNow.score, evalNow.mate) : '…'}
+            </span>
+          </div>
+        )}
 
         {/* KALICI ŞAH UYARISI: şah durumu bitene kadar ekranda kalır */}
         {check && !result && (
@@ -2001,6 +2242,11 @@ export default function App() {
                 </div>
               </div>
               )}
+              {result.storyNote && (
+                <div className="result-note story" id="story-note">
+                  📖 {result.storyNote}
+                </div>
+              )}
               {result.firstWin && <div className="result-note">İlk galibiyet bonusu: ödül ×2!</div>}
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
@@ -2022,6 +2268,41 @@ export default function App() {
                   >
                     Yeni Oda
                   </button>
+                ) : storyCtx ? (
+                  (() => {
+                    const realm = STORY[storyCtx.realm];
+                    const nextIdx = storyCtx.idx + 1;
+                    if (result.outcome === 'win' && nextIdx < realm.opponents.length)
+                      return (
+                        <button
+                          className="modal-btn primary"
+                          id="btn-story-next"
+                          onClick={() => startGame(realm.opponents[nextIdx], 'w', false, { realm: storyCtx.realm, idx: nextIdx })}
+                        >
+                          Sonraki Düello
+                        </button>
+                      );
+                    if (result.outcome === 'win')
+                      return (
+                        <button
+                          className="modal-btn primary"
+                          id="btn-story-map"
+                          onClick={() => {
+                            const r = Math.min(STORY.length - 1, storyCtx.realm + 1);
+                            goMenu();
+                            setStoryRealm(r);
+                            setScreen('story');
+                          }}
+                        >
+                          {storyCtx.realm + 1 < STORY.length ? 'Sonraki Diyar' : 'Hikâye Haritası'}
+                        </button>
+                      );
+                    return (
+                      <button className="modal-btn primary" id="btn-story-retry" onClick={() => startGame(bot, 'w', false, storyCtx)}>
+                        Tekrar Dene
+                      </button>
+                    );
+                  })()
                 ) : (
                   <button className="modal-btn primary" onClick={() => startGame(bot, colorChoice)}>
                     Rövanş
@@ -2030,14 +2311,21 @@ export default function App() {
                 <button
                   className="modal-btn"
                   onClick={() => {
+                    const st = storyCtx;
                     goMenu();
-                    setScreen('bots');
+                    if (st) {
+                      setStoryRealm(st.realm);
+                      setScreen('story');
+                    } else setScreen('bots');
                   }}
                 >
-                  {isOnline ? 'Bota Karşı Oyna' : 'Başka Rakip'}
+                  {storyCtx ? 'Hikâye Haritası' : isOnline ? 'Bota Karşı Oyna' : 'Başka Rakip'}
                 </button>
                 <button className="modal-btn" onClick={() => setShowResult(false)}>
                   Tahtayı İncele
+                </button>
+                <button className="modal-btn" id="btn-pgn" onClick={onCopyPgn}>
+                  PGN Kopyala
                 </button>
                 <button className="modal-btn ghost" onClick={goMenu}>
                   Ana Menü

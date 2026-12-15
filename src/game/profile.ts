@@ -8,6 +8,8 @@ export type Settings = {
   coords: boolean;
   /** Bot ve aynı ekran maçları için süre kontrolü: 'none' | '1+0' | '3+2' | '10+0' */
   clock: string;
+  /** Maç sırasında canlı değerlendirme çubuğu */
+  evalBar: boolean;
 };
 
 export type Profile = {
@@ -26,6 +28,8 @@ export type Profile = {
   equippedPieces: string;
   equippedBoards: string;
   settings: Settings;
+  /** Hikâye modu: diyar id → kazanılan düello sayısı */
+  story: Record<string, number>;
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -53,7 +57,8 @@ export function defaultProfile(): Profile {
     ownedBoards: ['klasik'],
     equippedPieces: 'klasik',
     equippedBoards: 'klasik',
-    settings: { sound: true, cinematic: true, volume: 0.7, coords: true, clock: 'none' },
+    settings: { sound: true, cinematic: true, volume: 0.7, coords: true, clock: 'none', evalBar: false },
+    story: {},
     updatedAt: 0
   };
 }
@@ -67,6 +72,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     ...parsed,
     settings: { ...base.settings, ...(parsed.settings || {}) },
     bots: parsed.bots || {},
+    story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
     ownedPieces: Array.isArray(parsed.ownedPieces) && parsed.ownedPieces.length ? parsed.ownedPieces : base.ownedPieces,
     ownedBoards: Array.isArray(parsed.ownedBoards) && parsed.ownedBoards.length ? parsed.ownedBoards : base.ownedBoards,
     updatedAt: Number(parsed.updatedAt) || 0
