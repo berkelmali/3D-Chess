@@ -55,7 +55,7 @@ function buildPgn(sans: string[], o: { white: string; black: string; winner: 'w'
   const esc = (v: string) => v.replace(/["\\]/g, '');
   const head = [
     `[Event "${esc(o.event)}"]`,
-    `[Site "Wizard Chess 3D"]`,
+    `[Site "3D Chess: Cathedral Mate"]`,
     `[Date "${date}"]`,
     `[White "${esc(o.white)}"]`,
     `[Black "${esc(o.black)}"]`,
@@ -1241,8 +1241,8 @@ export default function App() {
   return (
     <div className={`app-root screen-${screen}`}>
       <div id="loading-overlay">
-        <div className="loader-title">Wizard Chess</div>
-        <div className="loader-sub">Katedral Sürümü</div>
+        <div className="loader-title">Cathedral Mate</div>
+        <div className="loader-sub">3D Satranç: Katedralde Mat</div>
         <div className="loader-seal">
           <BerkSeal size={84} spin />
           <span>
@@ -1333,8 +1333,8 @@ export default function App() {
           <div className="menu-panel">
             <div className="menu-logo">
               <div className="menu-logo-crown">♔</div>
-              <div className="menu-logo-title">Wizard Chess</div>
-              <div className="menu-logo-sub">Katedral Sürümü</div>
+              <div className="menu-logo-title">Cathedral Mate</div>
+              <div className="menu-logo-sub">3D Satranç · Katedralde Mat</div>
               <div className="signature">— {AUTHOR} —</div>
             </div>
             {update && (
@@ -1430,8 +1430,8 @@ export default function App() {
           </div>
           <div className="card about-card">
             <BerkSeal size={150} spin />
-            <h2>Wizard Chess 3D</h2>
-            <div className="about-sub">Katedral Sürümü • v{APP_VERSION}</div>
+            <h2>3D Chess: Cathedral Mate</h2>
+            <div className="about-sub">3D Satranç: Katedralde Mat • v{APP_VERSION}</div>
             <div className="about-author">
               Tasarım, geliştirme ve yapımcı
               <b>{AUTHOR}</b>
@@ -2637,7 +2637,7 @@ export default function App() {
                     if (!c) return;
                     const d = new Date();
                     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
-                    const ok = await saveCard(c, `WizardChess-zafer-${stamp}.png`);
+                    const ok = await saveCard(c, `CathedralMate-zafer-${stamp}.png`);
                     showToast(ok ? 'Zafer kartı kaydediliyor' : 'Kart kaydedilemedi');
                   }}
                 >

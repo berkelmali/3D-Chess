@@ -222,8 +222,8 @@ export function AuthScreen(props: {
         )}
         <div className="menu-logo">
           <div className="menu-logo-crown">♔</div>
-          <div className="menu-logo-title">Wizard Chess</div>
-          <div className="menu-logo-sub">Katedral Sürümü</div>
+          <div className="menu-logo-title">Cathedral Mate</div>
+          <div className="menu-logo-sub">3D Satranç · Katedralde Mat</div>
         </div>
 
         {tab !== 'forgot' ? (

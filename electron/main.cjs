@@ -1,10 +1,16 @@
-// Wizard Chess 3D - Electron masaüstü başlatıcısı
+// 3D Chess: Cathedral Mate - Electron masaüstü başlatıcısı
 // Oyunu internet ve API anahtarı olmadan, paketin içindeki dosyalardan çalıştırır.
 const { app, BrowserWindow, protocol, net, Menu, shell } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
+
+// Ürün adı değişti, ama oyuncu profili, giriş ve ayarlar eski klasörde duruyor.
+// Veri klasörünü sabitleyerek isim değişikliğinde hiçbir oyuncunun ilerlemesi kaybolmaz.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'Wizard Chess 3D'));
+}
 
 // Eski / listede engellenmiş ekran kartlarında da 3D çalışsın; GPU yoksa yazılımsal çizime düşsün
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -22,7 +28,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#0b0a09',
-    title: 'Wizard Chess 3D — Berk Elmalı',
+    title: '3D Chess: Cathedral Mate — Berk Elmalı',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {

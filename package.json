@@ -26,15 +26,15 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.0"
   },
-  "productName": "Wizard Chess 3D",
-  "description": "Wizard Chess 3D - Berk Elmalı imzalı masaüstü satranç oyunu",
+  "productName": "3D Chess Cathedral Mate",
+  "description": "3D Chess: Cathedral Mate - Berk Elmalı imzalı masaüstü satranç oyunu",
   "author": {
     "name": "Berk Elmalı"
   },
   "main": "electron/main.cjs",
   "build": {
     "appId": "com.berkelmali.wizardchess",
-    "productName": "Wizard Chess 3D",
+    "productName": "3D Chess Cathedral Mate",
     "directories": {
       "output": "release"
     },
@@ -65,11 +65,11 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Wizard Chess 3D",
-      "artifactName": "WizardChess3D-Setup-${version}.exe"
+      "shortcutName": "3D Chess Cathedral Mate",
+      "artifactName": "3DChess-CathedralMate-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "WizardChess3D-Portable-${version}.exe"
+      "artifactName": "3DChess-CathedralMate-Portable-${version}.exe"
     },
     "copyright": "© 2026 Berk Elmalı"
   }

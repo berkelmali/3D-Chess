@@ -1,4 +1,4 @@
-# Wizard Chess 3D: sonraki güncellemeler
+# 3D Chess: Cathedral Mate: sonraki güncellemeler
 
 Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri ve modern satranç oyunları üzerine yapılan araştırma (Chess.com, Lichess, Chess Ultra, Battle Chess, indie satranç oyunları, online mimari).
 

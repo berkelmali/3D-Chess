@@ -5169,7 +5169,7 @@ export function initWizardChess() {
 
           ctx.fillStyle = '#d4af37';
           ctx.font = 'bold 13px Inter, sans-serif';
-          ctx.fillText('WIZARD CHESS', 30, 42);
+          ctx.fillText('CATHEDRAL MATE', 30, 42);
 
           const turnStr = document.getElementById('turn-text')?.textContent || '';
           const modeStr = document.getElementById('mode-badge')?.textContent || '';

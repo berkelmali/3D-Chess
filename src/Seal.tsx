@@ -31,7 +31,7 @@ export function BerkSeal({ size = 96, spin = false }: { size?: number; spin?: bo
       <circle cx="100" cy="100" r="58" fill="none" stroke="url(#sealGold)" strokeWidth="2.5" />
       <g className="seal-ring-text">
         <text fontSize="15" fontWeight="700" letterSpacing="3.2" fill="url(#sealGold)" fontFamily="Georgia, serif">
-          <textPath href="#sealRing">BERK ELMALI ✦ WIZARD CHESS ✦ BERK ELMALI ✦ WIZARD CHESS ✦</textPath>
+          <textPath href="#sealRing" textLength="446" lengthAdjust="spacing">BERK ELMALI ✦ CATHEDRAL MATE ✦ BERK ELMALI ✦ CATHEDRAL MATE ✦</textPath>
         </text>
       </g>
       <text

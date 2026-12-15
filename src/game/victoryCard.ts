@@ -60,7 +60,7 @@ function drawSeal(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numb
   ctx.arc(100, 100, 58, 0, Math.PI * 2);
   ctx.stroke();
   // halka yazısı
-  const text = 'BERK ELMALI ✦ WIZARD CHESS ✦ BERK ELMALI ✦ WIZARD CHESS ✦ ';
+  const text = 'BERK ELMALI ✦ CATHEDRAL MATE ✦ BERK ELMALI ✦ CATHEDRAL MATE ✦ ';
   ctx.fillStyle = goldGradient(ctx, 20, 180);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -137,7 +137,7 @@ export function drawVictoryCard(canvas: HTMLCanvasElement, info: VictoryCardInfo
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = 'rgba(232,212,170,0.75)';
   ctx.font = '600 22px Georgia, serif';
-  ctx.fillText('WIZARD CHESS 3D  ·  ZAFER KARTI', 80, 100);
+  ctx.fillText('3D CHESS: CATHEDRAL MATE  ·  ZAFER KARTI', 80, 100);
 
   ctx.fillStyle = goldGradient(ctx, 120, 220);
   ctx.font = "800 96px Georgia, 'Times New Roman', serif";
