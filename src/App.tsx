@@ -2284,11 +2284,12 @@ export default function App() {
             ))}
           </div>
 
-          <div className="action-row">
-            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline}>
+          {/* Online maçta ipucu ve geri al yok: düğmeler gizlenir (DOM'da kalır, motor ipucu dinleyicisi bu düğmeye bağlı) */}
+          <div className={`action-row ${isOnline ? 'online' : ''}`}>
+            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline} hidden={isOnline}>
               <span>💡</span>İpucu
             </button>
-            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline}>
+            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline} hidden={isOnline}>
               <span>↶</span>Geri Al
             </button>
             <button

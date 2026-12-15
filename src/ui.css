@@ -2471,3 +2471,11 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
   gap: 4px;
   margin-top: 4px;
 }
+
+/* Online maç: ipucu ve geri al yok, kalan 3 düğme satırı doldurur */
+.action-row.online {
+  grid-template-columns: repeat(3, 1fr);
+}
+.act-btn[hidden] {
+  display: none;
+}
