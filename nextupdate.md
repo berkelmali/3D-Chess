@@ -79,7 +79,7 @@ Son güncelleme: v1.8.0 (15 Aralık 2026)
 - **+** Mağaza: skinler ve tema paketleri (v1.1, v1.4)
 - **+** Hesap sistemi: e-posta ve şifreyle giriş, bulutta profil (v1.3)
 - **+** "Berk Elmalı" mührü ve Hakkında ekranı (v1.5)
-- **+** Başarımlar: 14 başarım, altın ödüllü, profilde listelenir (v1.8)
+- **+** Başarımlar: 14 başarım, altın ödüllü; her birinin bronz, gümüş, altın veya efsane rozeti var. Profilde 3 rozetlik vitrin, ana menüde ve zafer kartında görünür. (v1.8)
 - **+** Berk Elmalı mühürlü, paylaşılabilir zafer kartı: PNG kaydet veya panoya kopyala (v1.8)
 - Büyücü rütbeleri: Çırak, Kâhin, Şövalye, Katedral Muhafızı, Başbüyücü
 

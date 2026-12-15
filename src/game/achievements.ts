@@ -2,29 +2,54 @@
 import type { Profile } from './profile';
 import { BOTS, STORY } from './data';
 
+export type Tier = 'bronz' | 'gumus' | 'altin' | 'efsane';
+
 export type Achievement = {
   id: string;
   icon: string;
   name: string;
   desc: string;
   reward: number;
+  /** Rozet kademesi: çerçeve rengi ve parıltı */
+  tier: Tier;
 };
 
+export const TIER_INFO: Record<Tier, { label: string; ring: [string, string]; glow: string }> = {
+  bronz: { label: 'Bronz', ring: ['#f0b27a', '#8a4b1e'], glow: 'rgba(205,127,50,0.45)' },
+  gumus: { label: 'Gümüş', ring: ['#ffffff', '#8c96a3'], glow: 'rgba(200,210,225,0.45)' },
+  altin: { label: 'Altın', ring: ['#fff3c4', '#b08a1c'], glow: 'rgba(212,175,55,0.55)' },
+  efsane: { label: 'Efsane', ring: ['#e9b8ff', '#6a1fa8'], glow: 'rgba(170,90,255,0.6)' }
+};
+
+/** Profilde aynı anda sergilenebilecek rozet sayısı */
+export const SHOWCASE_MAX = 3;
+
+/** Sergileme listesini temizler: sadece açılmış ve var olan rozetler, en fazla SHOWCASE_MAX */
+export function cleanShowcase(p: Pick<Profile, 'showcase' | 'achievements'>): string[] {
+  const have = p.achievements || {};
+  const out: string[] = [];
+  for (const id of p.showcase || []) {
+    if (out.length >= SHOWCASE_MAX) break;
+    if (have[id] && !out.includes(id) && ACHIEVEMENTS.some((a) => a.id === id)) out.push(id);
+  }
+  return out;
+}
+
 export const ACHIEVEMENTS: Achievement[] = [
-  { id: 'first-win', icon: '🗡️', name: 'İlk Zafer', desc: 'Bir bota ya da online rakibe karşı ilk maçını kazan.', reward: 25 },
-  { id: 'mate-10', icon: '♛', name: 'Mat Ustası', desc: '10 maçı şah matla kazan.', reward: 75 },
-  { id: 'quick-mate', icon: '⚡', name: 'Yıldırım Büyücü', desc: '25 hamle dolmadan şah mat yap.', reward: 50 },
-  { id: 'en-passant', icon: '👻', name: 'Geçerken Selam', desc: 'Geçerken alma (en passant) ile bir piyon al.', reward: 30 },
-  { id: 'underpromote', icon: '🐴', name: 'Mütevazı Terfi', desc: 'Piyonunu vezir dışında bir taşa terfi ettir.', reward: 30 },
-  { id: 'queen-safe', icon: '👑', name: 'Kraliçeye Dokunulmaz', desc: 'Vezirini hiç kaybetmeden şah matla kazan.', reward: 40 },
-  { id: 'clock-win', icon: '⏳', name: 'Zamana Hükmet', desc: 'Satranç saatiyle oynanan bir maçı kazan.', reward: 40 },
-  { id: 'online-win', icon: '🌍', name: 'Uzak Diyar Zaferi', desc: 'Online bir maç kazan.', reward: 50 },
-  { id: 'beat-malakar', icon: '🔮', name: 'Başbüyücüyü Devir', desc: 'En güçlü botu, Malakar\'ı yen.', reward: 150 },
-  { id: 'all-bots', icon: '🏰', name: 'Katedral Fatihi', desc: 'Altı botun hepsini en az bir kez yen.', reward: 200 },
-  { id: 'story-all', icon: '📖', name: 'Dört Diyarın Ustası', desc: 'Hikâye modundaki dört diyarı da tamamla.', reward: 250 },
-  { id: 'rating-1200', icon: '🛡️', name: 'Şövalye Rütbesi', desc: 'Puanını 1200\'e çıkar.', reward: 60 },
-  { id: 'rating-1600', icon: '🧙', name: 'Başbüyücü Rütbesi', desc: 'Puanını 1600\'e çıkar.', reward: 150 },
-  { id: 'games-50', icon: '🕯️', name: 'Katedral Müdavimi', desc: '50 maç oyna.', reward: 100 }
+  { id: 'first-win', icon: '🗡️', name: 'İlk Zafer', desc: 'Bir bota ya da online rakibe karşı ilk maçını kazan.', reward: 25, tier: 'bronz' },
+  { id: 'mate-10', icon: '♛', name: 'Mat Ustası', desc: '10 maçı şah matla kazan.', reward: 75, tier: 'altin' },
+  { id: 'quick-mate', icon: '⚡', name: 'Yıldırım Büyücü', desc: '25 hamle dolmadan şah mat yap.', reward: 50, tier: 'gumus' },
+  { id: 'en-passant', icon: '👻', name: 'Geçerken Selam', desc: 'Geçerken alma (en passant) ile bir piyon al.', reward: 30, tier: 'bronz' },
+  { id: 'underpromote', icon: '🐴', name: 'Mütevazı Terfi', desc: 'Piyonunu vezir dışında bir taşa terfi ettir.', reward: 30, tier: 'bronz' },
+  { id: 'queen-safe', icon: '👑', name: 'Kraliçeye Dokunulmaz', desc: 'Vezirini hiç kaybetmeden şah matla kazan.', reward: 40, tier: 'gumus' },
+  { id: 'clock-win', icon: '⏳', name: 'Zamana Hükmet', desc: 'Satranç saatiyle oynanan bir maçı kazan.', reward: 40, tier: 'gumus' },
+  { id: 'online-win', icon: '🌍', name: 'Uzak Diyar Zaferi', desc: 'Online bir maç kazan.', reward: 50, tier: 'gumus' },
+  { id: 'beat-malakar', icon: '🔮', name: 'Başbüyücüyü Devir', desc: 'En güçlü botu, Malakar\'ı yen.', reward: 150, tier: 'efsane' },
+  { id: 'all-bots', icon: '🏰', name: 'Katedral Fatihi', desc: 'Altı botun hepsini en az bir kez yen.', reward: 200, tier: 'efsane' },
+  { id: 'story-all', icon: '📖', name: 'Dört Diyarın Ustası', desc: 'Hikâye modundaki dört diyarı da tamamla.', reward: 250, tier: 'efsane' },
+  { id: 'rating-1200', icon: '🛡️', name: 'Şövalye Rütbesi', desc: 'Puanını 1200\'e çıkar.', reward: 60, tier: 'altin' },
+  { id: 'rating-1600', icon: '🧙', name: 'Başbüyücü Rütbesi', desc: 'Puanını 1600\'e çıkar.', reward: 150, tier: 'efsane' },
+  { id: 'games-50', icon: '🕯️', name: 'Katedral Müdavimi', desc: '50 maç oyna.', reward: 100, tier: 'altin' }
 ];
 
 export type GameFacts = {

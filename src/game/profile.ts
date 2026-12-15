@@ -40,6 +40,8 @@ export type Profile = {
   achievements: Record<string, number>;
   /** Başarımlar için sayaçlar */
   feats: { mates: number };
+  /** Profilde sergilenen rozetler (başarım id'leri, en fazla 3) */
+  showcase: string[];
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -81,6 +83,7 @@ export function defaultProfile(): Profile {
     story: {},
     achievements: {},
     feats: { mates: 0 },
+    showcase: [],
     updatedAt: 0
   };
 }
@@ -102,6 +105,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     settings,
     achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
     feats: { mates: Number(parsed.feats?.mates) || 0 },
+    showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
     ownedPieces: Array.isArray(parsed.ownedPieces) && parsed.ownedPieces.length ? parsed.ownedPieces : base.ownedPieces,

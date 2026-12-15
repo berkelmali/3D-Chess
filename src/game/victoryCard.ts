@@ -12,6 +12,8 @@ export type VictoryCardInfo = {
   title?: string;
   note?: string;
   date?: Date;
+  /** Oyuncunun vitrinindeki rozetler */
+  badges?: { icon: string; ring: [string, string] }[];
 };
 
 const W = 1200;
@@ -144,6 +146,30 @@ export function drawVictoryCard(canvas: HTMLCanvasElement, info: VictoryCardInfo
   ctx.fillStyle = '#f3e6c8';
   ctx.font = '600 40px Georgia, serif';
   ctx.fillText(info.playerName, 80, 270);
+  // vitrin rozetleri: ismin yanında küçük madalyonlar
+  const nameW = ctx.measureText(info.playerName).width;
+  (info.badges || []).slice(0, 3).forEach((b, i) => {
+    const bx = 80 + nameW + 36 + i * 50;
+    const by = 256;
+    const ring = ctx.createLinearGradient(bx - 20, by - 20, bx + 20, by + 20);
+    ring.addColorStop(0, b.ring[0]);
+    ring.addColorStop(1, b.ring[1]);
+    ctx.beginPath();
+    ctx.arc(bx, by, 21, 0, Math.PI * 2);
+    ctx.fillStyle = ring;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bx, by, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#16121a';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '18px serif';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(b.icon, bx, by + 1);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  });
 
   ctx.fillStyle = 'rgba(243,230,200,0.85)';
   ctx.font = '28px Georgia, serif';

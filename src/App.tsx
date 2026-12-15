@@ -24,7 +24,8 @@ import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLoca
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
-import { ACHIEVEMENTS, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
 const APP_VERSION = '1.8.0';
@@ -1167,6 +1168,18 @@ export default function App() {
     });
   };
 
+  // Rozet vitrini
+  const showcase = cleanShowcase(profile);
+  const toggleShowcase = (id: string) => {
+    updateProfile((prev) => {
+      const cur = cleanShowcase(prev);
+      if (cur.includes(id)) return { ...prev, showcase: cur.filter((x) => x !== id) };
+      if (cur.length >= SHOWCASE_MAX || !prev.achievements?.[id]) return prev;
+      return { ...prev, showcase: [...cur, id] };
+    });
+    play('click');
+  };
+
   const setSetting = <K extends keyof Profile['settings']>(k: K, v: Profile['settings'][K]) => {
     updateProfile((prev) => ({ ...prev, settings: { ...prev.settings, [k]: v } }));
   };
@@ -1335,6 +1348,18 @@ export default function App() {
                 <div className="menu-profile-meta">
                   {profile.rating} puan • {profile.wins}G {profile.draws}B {profile.losses}M
                 </div>
+                {showcase.length > 0 && (
+                  <div className="menu-badges" id="menu-badges">
+                    {showcase.map((id) => {
+                      const a = ACHIEVEMENTS.find((x) => x.id === id)!;
+                      return (
+                        <span key={id} title={a.name}>
+                          <AchievementBadge a={a} size={26} />
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
             <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
@@ -1726,6 +1751,31 @@ export default function App() {
               />
             </label>
             )}
+            <div className="showcase" id="showcase">
+              <div className="showcase-head">
+                <b>Rozet vitrini</b>
+                <small>
+                  {showcase.length}/{SHOWCASE_MAX} · Aşağıdaki başarımlardan "Sergile" ile seç
+                </small>
+              </div>
+              <div className="showcase-slots">
+                {Array.from({ length: SHOWCASE_MAX }, (_, k) => {
+                  const a = ACHIEVEMENTS.find((x) => x.id === showcase[k]);
+                  return a ? (
+                    <button key={k} className="showcase-slot filled" title={`${a.name} (vitrinden kaldırmak için tıkla)`} onClick={() => toggleShowcase(a.id)}>
+                      <AchievementBadge a={a} size={72} />
+                      <span>{a.name}</span>
+                      <small className={`ach-tier tier-${a.tier}`}>{TIER_INFO[a.tier].label}</small>
+                    </button>
+                  ) : (
+                    <div key={k} className="showcase-slot empty">
+                      <span className="slot-ring" />
+                      <small>Boş</small>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             <div className="stat-grid">
               <div className="stat">
                 <b>{profile.rating}</b>
@@ -1788,14 +1838,32 @@ export default function App() {
             <div className="ach-grid" id="ach-grid">
               {ACHIEVEMENTS.map((a) => {
                 const at = profile.achievements?.[a.id];
+                const shown = showcase.includes(a.id);
                 return (
-                  <div key={a.id} className={`ach-card ${at ? 'done' : 'locked'}`} title={at ? `Açıldı: ${new Date(at).toLocaleDateString('tr-TR')}` : 'Henüz açılmadı'}>
-                    <span className="ach-icon">{at ? a.icon : '🔒'}</span>
+                  <div
+                    key={a.id}
+                    className={`ach-card ${at ? 'done' : 'locked'} ${shown ? 'shown' : ''}`}
+                    data-ach={a.id}
+                    title={at ? `Açıldı: ${new Date(at).toLocaleDateString('tr-TR')}` : 'Henüz açılmadı'}
+                  >
+                    <AchievementBadge a={a} size={52} locked={!at} />
                     <span className="ach-text">
                       <b>{a.name}</b>
                       <small>{a.desc}</small>
+                      <em className={`ach-tier tier-${a.tier}`}>
+                        {TIER_INFO[a.tier].label} rozet · +{a.reward} altın
+                      </em>
                     </span>
-                    <span className="ach-reward">+{a.reward}</span>
+                    {at && (
+                      <button
+                        className={`small-btn ach-show ${shown ? 'on' : ''}`}
+                        disabled={!shown && showcase.length >= SHOWCASE_MAX}
+                        title={!shown && showcase.length >= SHOWCASE_MAX ? `En fazla ${SHOWCASE_MAX} rozet sergilenebilir` : ''}
+                        onClick={() => toggleShowcase(a.id)}
+                      >
+                        {shown ? 'Kaldır' : 'Sergile'}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -2385,7 +2453,7 @@ export default function App() {
                 <div className="result-ach" id="result-ach">
                   {result.achievements.map((a) => (
                     <div key={a.id} className="ach-pill" title={a.desc}>
-                      <span className="ach-icon">{a.icon}</span>
+                      <AchievementBadge a={a} size={40} />
                       <span>
                         <b>Başarım: {a.name}</b>
                         <small>+{a.reward} altın</small>
@@ -2547,7 +2615,11 @@ export default function App() {
                   moves: Math.ceil(moves.length / 2),
                   rating: result.newRating,
                   ratingDelta: result.ratingDelta,
-                  note: storyCtx ? `Hikâye modu · ${STORY[storyCtx.realm].name}` : bot.quote
+                  note: storyCtx ? `Hikâye modu · ${STORY[storyCtx.realm].name}` : bot.quote,
+                  badges: showcase.map((id) => {
+                    const a = ACHIEVEMENTS.find((x) => x.id === id)!;
+                    return { icon: a.icon, ring: TIER_INFO[a.tier].ring };
+                  })
                 }}
               />
               <div className="modal-actions">
