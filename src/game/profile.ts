@@ -46,11 +46,11 @@ export type Profile = {
   updatedAt: number;
 };
 
-const GUEST_KEY = 'wizard_chess_profile_v1';
+const GUEST_KEY = 'cathedral_mate_profile_v1';
 
 /** Misafir profili ve her hesap için ayrı yerel kayıt anahtarı */
 export function profileKey(uid?: string | null) {
-  return uid ? `wizard_chess_profile_u_${uid}` : GUEST_KEY;
+  return uid ? `cathedral_mate_profile_u_${uid}` : GUEST_KEY;
 }
 
 export function defaultProfile(): Profile {

@@ -25,9 +25,9 @@ function init() {
   auth = getAuth(app);
   auth.languageCode = 'tr';
   db = getDatabase(app);
-  // Geliştirici testi: localStorage 'wc_firebase_emulator' = '1' ise yerel Firebase emülatörü kullanılır
+  // Geliştirici testi: localStorage 'cm_firebase_emulator' = '1' ise yerel Firebase emülatörü kullanılır
   try {
-    if (localStorage.getItem('wc_firebase_emulator') === '1') {
+    if (localStorage.getItem('cm_firebase_emulator') === '1') {
       connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
       connectDatabaseEmulator(db, '127.0.0.1', 9000);
     }

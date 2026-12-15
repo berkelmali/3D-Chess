@@ -148,7 +148,7 @@ export function installPiecePattern(mat) {
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (patMetal >= 0.0) metalnessFactor = patMetal;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += patEmis;');
   };
-  mat.customProgramCacheKey = () => 'wc-piece-pattern-v1';
+  mat.customProgramCacheKey = () => 'cm-piece-pattern-v1';
   mat.needsUpdate = true;
 }
 

@@ -21,7 +21,7 @@ Son güncelleme: v1.8.0 (15 Aralık 2026)
 - **~** PGN: maç PGN olarak panoya kopyalanabiliyor (v1.7). PGN veya FEN içe aktarma henüz yok.
 - FEN ile pozisyon yükleme ve paylaşma
 - Bot kişilikleri için açılış repertuvarı ve agresiflik parametreleri (saldırgan, savunmacı ya da tuzakçı oyun tarzı)
-- Motoru modüllere bölmek (kurallar, yapay zekâ, ses, 3D sahne, React HUD). `wizardChessEngine.js` hâlâ yaklaşık 5.000 satır.
+- Motoru modüllere bölmek (kurallar, yapay zekâ, ses, 3D sahne, React HUD). `cathedralMateEngine.js` hâlâ yaklaşık 5.000 satır.
 
 ## 2. Analiz ve koçluk
 

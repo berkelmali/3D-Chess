@@ -1,5 +1,5 @@
 {
-  "name": "wizard-chess-3d",
+  "name": "cathedral-mate",
   "private": true,
   "version": "1.8.0",
   "type": "module",
@@ -33,7 +33,7 @@
   },
   "main": "electron/main.cjs",
   "build": {
-    "appId": "com.berkelmali.wizardchess",
+    "appId": "com.berkelmali.cathedralmate",
     "productName": "3D Chess Cathedral Mate",
     "directories": {
       "output": "release"

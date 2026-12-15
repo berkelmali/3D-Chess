@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { initWizardChess } from './wizardChessEngine.js';
+import { initCathedralMate } from './cathedralMateEngine.js';
 import {
   BOTS,
   BOARD_SKINS,
@@ -123,7 +123,7 @@ type OnlineSession = { code: string; uid: string; color: 'w' | 'b'; unsubs: (() 
 const ONLINE_WIN_REWARD = 60;
 const ONLINE_DRAW_REWARD = 25;
 
-type WizardApi = {
+type CathedralMateApi = {
   applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string) => boolean;
   resolvePromotion?: (type: string | null) => boolean;
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
@@ -155,8 +155,8 @@ function mateDelay(mode: string) {
   return mode === 'instant' ? 1200 : mode === 'fast' ? 2600 : 5200;
 }
 
-function api(): WizardApi {
-  return ((window as unknown as { wizardChess?: WizardApi }).wizardChess || {}) as WizardApi;
+function api(): CathedralMateApi {
+  return ((window as unknown as { cathedralMate?: CathedralMateApi }).cathedralMate || {}) as CathedralMateApi;
 }
 
 const SAN_FIGURINE: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
@@ -270,7 +270,7 @@ export default function App() {
         saveProfile(p, key);
         setProfile(p);
         profileRef.current = p;
-        window.dispatchEvent(new CustomEvent('wc:profile-swapped'));
+        window.dispatchEvent(new CustomEvent('cm:profile-swapped'));
       } else {
         await mod.saveCloudProfile(acc.uid, profileRef.current);
       }
@@ -423,8 +423,8 @@ export default function App() {
   // Bulut profili gelince skinleri uygula
   useEffect(() => {
     const on = () => applyEquipped(profileRef.current);
-    window.addEventListener('wc:profile-swapped', on);
-    return () => window.removeEventListener('wc:profile-swapped', on);
+    window.addEventListener('cm:profile-swapped', on);
+    return () => window.removeEventListener('cm:profile-swapped', on);
   }, [applyEquipped]);
 
   // Kapanırken bekleyen kaydı gönder
@@ -439,7 +439,7 @@ export default function App() {
   // Motor ve oturum hazır olunca: hesap ya da hatırlanan misafir → menü, değilse giriş ekranı
   useEffect(() => {
     if (!engineReady || !authKnown || screenRef.current !== 'loading') return;
-    if (accountRef.current || localStorage.getItem('wc_guest_mode') === '1') setScreen('menu');
+    if (accountRef.current || localStorage.getItem('cm_guest_mode') === '1') setScreen('menu');
     else {
       setAuthBack(false);
       setScreen('auth');
@@ -450,7 +450,7 @@ export default function App() {
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
-    initWizardChess();
+    initCathedralMate();
   }, []);
 
   // Ayarlar
@@ -661,27 +661,27 @@ export default function App() {
         if (gold > 0) window.setTimeout(() => play('coin'), 700);
       }, delay);
     };
-    window.addEventListener('wc:ready', onReady);
-    window.addEventListener('wc:move', onMove);
-    window.addEventListener('wc:undo', onUndo);
-    window.addEventListener('wc:thinking', onThinking);
-    window.addEventListener('wc:check', onCheck);
-    window.addEventListener('wc:gameover', onGameOver);
+    window.addEventListener('cm:ready', onReady);
+    window.addEventListener('cm:move', onMove);
+    window.addEventListener('cm:undo', onUndo);
+    window.addEventListener('cm:thinking', onThinking);
+    window.addEventListener('cm:check', onCheck);
+    window.addEventListener('cm:gameover', onGameOver);
     const onPromo = (e: Event) => {
       const d = (e as CustomEvent).detail;
       if (screenRef.current !== 'game') return;
       setPromo({ color: d.color === 'b' ? 'b' : 'w' });
       play('click');
     };
-    window.addEventListener('wc:promotion-request', onPromo);
+    window.addEventListener('cm:promotion-request', onPromo);
     return () => {
-      window.removeEventListener('wc:promotion-request', onPromo);
-      window.removeEventListener('wc:ready', onReady);
-      window.removeEventListener('wc:move', onMove);
-      window.removeEventListener('wc:undo', onUndo);
-      window.removeEventListener('wc:thinking', onThinking);
-      window.removeEventListener('wc:check', onCheck);
-      window.removeEventListener('wc:gameover', onGameOver);
+      window.removeEventListener('cm:promotion-request', onPromo);
+      window.removeEventListener('cm:ready', onReady);
+      window.removeEventListener('cm:move', onMove);
+      window.removeEventListener('cm:undo', onUndo);
+      window.removeEventListener('cm:thinking', onThinking);
+      window.removeEventListener('cm:check', onCheck);
+      window.removeEventListener('cm:gameover', onGameOver);
     };
   }, [applyEquipped, updateProfile, showToast]);
 
@@ -1072,7 +1072,7 @@ export default function App() {
 
   const playAsGuest = () => {
     play('click');
-    localStorage.setItem('wc_guest_mode', '1');
+    localStorage.setItem('cm_guest_mode', '1');
     if (accountRef.current) activateGuest();
     setScreen('menu');
   };
@@ -1090,7 +1090,7 @@ export default function App() {
     cleanupOnline();
     await mod.logout();
     activateGuest();
-    localStorage.removeItem('wc_guest_mode');
+    localStorage.removeItem('cm_guest_mode');
     setAuthBack(false);
     setScreen('auth');
     showToast('Çıkış yapıldı');

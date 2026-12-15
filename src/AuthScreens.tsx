@@ -97,7 +97,7 @@ export function AuthScreen(props: {
 }) {
   const { mod } = props;
   const [tab, setTab] = useState<'login' | 'register' | 'forgot'>('login');
-  const [email, setEmail] = useState(() => localStorage.getItem('wc_last_email') || '');
+  const [email, setEmail] = useState(() => localStorage.getItem('cm_last_email') || '');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
   const [username, setUsername] = useState('');
@@ -183,14 +183,14 @@ export function AuthScreen(props: {
     try {
       if (tab === 'login') {
         const acc = await mod.login(email, password, remember);
-        localStorage.setItem('wc_last_email', email.trim());
+        localStorage.setItem('cm_last_email', email.trim());
         play('start');
         props.onLoggedIn(acc);
       } else if (tab === 'register') {
         props.beforeRegister(importGuest);
         try {
           const acc = await mod.register({ username, email, password, remember });
-          localStorage.setItem('wc_last_email', email.trim());
+          localStorage.setItem('cm_last_email', email.trim());
           play('win');
           props.onRegistered(acc, importGuest);
         } catch (err) {
