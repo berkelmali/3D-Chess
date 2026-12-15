@@ -1433,9 +1433,10 @@ export default function App() {
               <b>{AUTHOR}</b>
             </div>
             <p>
-              Bu oyun, Google AI Studio'da başlayan Wizard Chess 3D prototipinin {AUTHOR} tarafından
-              geliştirilip genişletilmiş sürümüdür. Eklenenler: masaüstü uygulama, ana menü, 6 kademeli satranç motoru, altın ve Elo sistemi, mağaza ve
-              tematik skinler, hesap sistemi ve online çok oyunculu.
+              {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
+              meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
+              tematik skinler, başarımlar, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              olmadan çalışır.
             </p>
             <div className="about-grid">
               <div>

@@ -5768,7 +5768,7 @@ export function initWizardChess() {
     });
 
 
-    // Startup sequence (Standalone Single-Player AI Studio Applet)
+    // Açılış: varlıkları yükle, tahtayı kur, menü kamerasına geç
     (async () => {
       await loadAllAssets();
       const params = new URLSearchParams(window.location.search);

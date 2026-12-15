@@ -2,7 +2,7 @@
 
 # Wizard Chess 3D – Masaüstü (Windows) Sürümü
 
-**Yapımcı:** Berk Elmalı. Bu oyun, Google AI Studio'da başlayan Wizard Chess 3D prototipinin Berk Elmalı tarafından geliştirilip genişletilmiş sürümüdür: masaüstü uygulama, ana menü, 6 kademeli satranç motoru, altın/Elo sistemi, mağaza ve tematik skinler (Mısır, Viking, Japon, Maya), hesap sistemi ve online çok oyunculu.
+**Yapımcı:** Berk Elmalı. Gotik bir katedralde geçen, Berk Elmalı'nın tasarlayıp geliştirdiği 3D satranç oyunu: 6 kademeli kendi satranç motoru, hikâye modu, maç analizi, altın/Elo sistemi, mağaza ve tematik skinler (Mısır, Viking, Japon, Maya), başarımlar, hesap sistemi ve online çok oyunculu.
 
 **İndir:** en son exe [Releases](https://github.com/berkelmali/3D-Chess/releases) sayfasında.
 
