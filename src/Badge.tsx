@@ -1,4 +1,5 @@
 // Başarım rozeti: kademesine göre renkli, tırtıklı kenarlı madalyon (SVG)
+import { useId } from 'react';
 import { TIER_INFO, type Achievement } from './game/achievements';
 
 function scallopPath(cx: number, cy: number, rOuter: number, rInner: number, n: number) {
@@ -14,7 +15,8 @@ const EDGE = scallopPath(50, 50, 48, 43, 16);
 
 export function AchievementBadge({ a, size = 56, locked = false }: { a: Achievement; size?: number; locked?: boolean }) {
   const t = TIER_INFO[a.tier];
-  const gid = `bdg-${a.id}`;
+  // Aynı rozet sayfada birden çok kez çizilebilir (vitrin + liste): degrade id'leri benzersiz olmalı
+  const gid = `bdg-${a.id}-${useId().replace(/:/g, '')}`;
   return (
     <svg
       className={`ach-badge tier-${a.tier} ${locked ? 'locked' : ''}`}

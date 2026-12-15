@@ -601,6 +601,10 @@ export default function App() {
         feats: { mates: (p.feats?.mates || 0) + (mateWin ? 1 : 0) },
         bots: { ...p.bots, [b.id]: { ...prevBot, wins: prevBot.wins + (outcome === 'win' ? 1 : 0) } }
       };
+      // İpucu/geri al kullanılan maçta beceri başarımları verilmez; online'da erken teslim/terk edilen maç
+      // (6 yarım hamleden kısa, mat değil) zafer başarımı saymaz (altın kuralıyla aynı)
+      const shortOnline = online && outcome === 'win' && d.ply < 6 && d.reason !== 'checkmate';
+      const skillIds = new Set(['quick-mate', 'queen-safe', 'clock-win']);
       const earned = newOnes(
         p,
         gameAchievements(projected, {
@@ -610,7 +614,7 @@ export default function App() {
           ply: d.ply,
           clock: Boolean(clockOnRef.current),
           lostQueen: lostQueenRef.current
-        })
+        }).filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
       updateProfile((prev) => grant({

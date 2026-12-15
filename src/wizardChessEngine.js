@@ -1720,6 +1720,8 @@ export function initWizardChess() {
       root.traverse((child) => {
         child.userData.piece = pieceObj;
       });
+      // Hızlı animasyon modunda sadece hareket eden taşın klibi hızlanır, boştaki taşların nefes alması değil
+      if (mixer) mixer.__piece = pieceObj;
 
       playPieceClip(pieceObj, 'Idle', true, 0);
       return pieceObj;
@@ -1766,6 +1768,7 @@ export function initWizardChess() {
       }
       nextAction.fadeIn(fadeSeconds).play();
       piece.currentAction = nextAction;
+      piece.currentIsIdle = isIdle;
       if (piece.mixer) {
         piece.mixer.update(0.016);
       }
@@ -5296,12 +5299,16 @@ export function initWizardChess() {
       const next = q === 'medium' || q === 'low' ? q : 'high';
       if (next === graphicsQuality) return;
       graphicsQuality = next;
-      const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? 1 : 0.75;
+      // Yüksek: tam çözünürlük + yumuşak gölge. Orta: en fazla 1x çözünürlük + daha ucuz (sert kenarlı) gölge
+      // filtresi, böylece 1x ekranlarda da fark eder. Düşük: %75 çözünürlük, gölge yok.
+      const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? Math.min(window.devicePixelRatio, 1) : 0.75;
       renderer.setPixelRatio(ratio);
       renderer.setSize(window.innerWidth, window.innerHeight);
       const wantShadows = next !== 'low';
-      if (renderer.shadowMap.enabled !== wantShadows) {
+      const wantType = next === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      if (renderer.shadowMap.enabled !== wantShadows || renderer.shadowMap.type !== wantType) {
         renderer.shadowMap.enabled = wantShadows;
+        renderer.shadowMap.type = wantType;
         scene.traverse((o) => {
           const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
           for (const m of mats) m.needsUpdate = true;
@@ -5516,7 +5523,9 @@ export function initWizardChess() {
 
       const moveDt = animSpeedMode === 'fast' && (isAnimatingMove || activeMoveTweens.length > 0) ? dt * FAST_ANIM_SCALE : dt;
       for (const mixer of activeMixers) {
-        mixer.update(moveDt);
+        // Boştaki (Idle) taşlar normal hızda nefes alır; yürüyen/saldıran taş hamleyle aynı hızda oynar
+        const p = mixer.__piece;
+        mixer.update(moveDt !== dt && p && p.currentIsIdle === false ? moveDt : dt);
       }
 
       // Feature 3c: Advance pre-move piece selection & valid-squares highlight beat before executing scripted move
