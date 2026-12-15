@@ -948,6 +948,18 @@ export function initWizardChess() {
       const fh = 0.03;
       const len = (inner + fw) * 2;
       const geo = new THREE.BoxGeometry(len, fh, fw);
+      // Şerit desenini karelere hizala: desen tekrarı tam kare sayısına denk gelsin,
+      // tahtanın ortası (iki kare arası) desen tekrarının sınırına otursun. Böylece kenardaki
+      // a–h / 1–8 koordinatları her karede desenin aynı yerine düşer.
+      const period = (mats.frame.userData && mats.frame.userData.periodSquares) || 4;
+      const rep = len / (period * BOARD_SQ_SIZE);
+      for (const t of [mats.frame.map, mats.frame.metalnessMap]) {
+        if (!t) continue;
+        t.wrapS = THREE.RepeatWrapping;
+        t.repeat.x = rep;
+        t.offset.x = -0.5 * rep;
+        t.needsUpdate = true;
+      }
       for (let i = 0; i < 4; i++) {
         const bar = new THREE.Mesh(geo, mats.frame);
         const a = (i * Math.PI) / 2;
@@ -2230,17 +2242,28 @@ export function initWizardChess() {
       cv.width = 64;
       cv.height = 64;
       const g = cv.getContext('2d');
-      g.font = 'bold 44px Georgia, serif';
+      // Koyu madalyon zemin: rakam, altındaki şerit deseninden bağımsız okunur
+      const bgGrad = g.createRadialGradient(28, 26, 4, 32, 32, 30);
+      bgGrad.addColorStop(0, 'rgba(38,28,18,0.92)');
+      bgGrad.addColorStop(1, 'rgba(10,8,6,0.88)');
+      g.fillStyle = bgGrad;
+      g.beginPath();
+      g.arc(32, 32, 27, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = 'rgba(232,195,90,0.9)';
+      g.lineWidth = 3;
+      g.stroke();
+      g.font = 'bold 36px Georgia, serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.shadowColor = 'rgba(0,0,0,0.9)';
-      g.shadowBlur = 6;
+      g.shadowBlur = 4;
       g.fillStyle = '#f5d76e';
       g.fillText(text, 32, 34);
       const tex = new THREE.CanvasTexture(cv);
       tex.colorSpace = THREE.SRGBColorSpace;
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-      sp.scale.set(0.085, 0.085, 0.085);
+      sp.scale.set(0.1, 0.1, 0.1);
       return sp;
     }
     (function buildCoords() {
