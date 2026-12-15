@@ -1492,6 +1492,10 @@ export function initWizardChess() {
     let aiThinking = false;
     let aiRequestSeq = 0;
     let cinematicCaptures = true;
+    // Animasyon hızı: 'cinematic' (varsayılan), 'fast' (taş alma sinematiği yok, hareketler ~2 kat hızlı),
+    // 'instant' (hamle animasyonu aynı karede tamamlanır)
+    let animSpeedMode = 'cinematic';
+    const FAST_ANIM_SCALE = 2.2;
     let positionKeys = [];        // üç kez tekrar tespiti
     let halfmoveClock = 0;        // 50 hamle kuralı
     let enPassantTarget = null;   // geçerken alma karesi {r,c}: son hamle iki kare piyon ilerlemesiyse
@@ -5258,6 +5262,35 @@ export function initWizardChess() {
       cinematicCaptures = Boolean(v);
     };
 
+    window.wizardChess.setAnimSpeed = (mode) => {
+      animSpeedMode = mode === 'fast' || mode === 'instant' ? mode : 'cinematic';
+      cinematicCaptures = animSpeedMode === 'cinematic';
+    };
+
+    // Grafik kalitesi: 'high' | 'medium' | 'low' (zayıf bilgisayarlar için)
+    let graphicsQuality = 'high';
+    window.wizardChess.setGraphicsQuality = (q) => {
+      const next = q === 'medium' || q === 'low' ? q : 'high';
+      if (next === graphicsQuality) return;
+      graphicsQuality = next;
+      const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? 1 : 0.75;
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      const wantShadows = next !== 'low';
+      if (renderer.shadowMap.enabled !== wantShadows) {
+        renderer.shadowMap.enabled = wantShadows;
+        scene.traverse((o) => {
+          const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+          for (const m of mats) m.needsUpdate = true;
+        });
+      }
+      renderer.shadowMap.needsUpdate = true;
+    };
+
+    window.wizardChess.setAtmosphere = (v) => {
+      atmosphereEnabled = Boolean(v);
+    };
+
     window.wizardChess.resign = () => {
       if (!gameActive || gameOver) return false;
       gameOver = true;
@@ -5385,6 +5418,65 @@ export function initWizardChess() {
     });
 
     // =========================================================================
+    // Tepkisel katedral: şahta meşaleler kızıla döner, oyun bitince ışık kısılır ve sis koyulaşır
+    // =========================================================================
+    let atmosphereEnabled = true;
+    let moodCheck = 0;
+    let moodEnd = 0;
+    const MOOD_FOG_BASE = scene.fog ? scene.fog.density : 0.015;
+    const MOOD_EXPOSURE_BASE = renderer.toneMappingExposure;
+    const moodRed = new THREE.Color(0xff2a10);
+    const moodTmp = new THREE.Color();
+    const moodLightBase = brazierLights.map((l) => l.color.clone());
+    const moodSpriteBase = brazierGlowSprites.map((sp) => sp.material.color.clone());
+    // Alev shader'ları varlıklar yüklenince oluşur; temel renkleri ilk ihtiyaçta kaydedilir
+    let moodFlameBase = [];
+    let moodFlameSeen = 0;
+    const moodFlameRed = { base: new THREE.Color(0.55, 0.03, 0.01), mid: new THREE.Color(1.0, 0.12, 0.03), tip: new THREE.Color(1.0, 0.35, 0.12) };
+    let moodLastCheck = -1;
+    let moodLastEnd = -1;
+
+    function updateCathedralMood(dt) {
+      const wantCheck = atmosphereEnabled && gameActive && checkMarker.visible && !gameOver ? 1 : 0;
+      const wantEnd = atmosphereEnabled && gameActive && gameOver ? 1 : 0;
+      const k = Math.min(1, dt * 2.2);
+      moodCheck += (wantCheck - moodCheck) * k;
+      moodEnd += (wantEnd - moodEnd) * Math.min(1, dt * 0.8);
+      if (Math.abs(moodCheck - wantCheck) < 0.002) moodCheck = wantCheck;
+      if (Math.abs(moodEnd - wantEnd) < 0.002) moodEnd = wantEnd;
+      if (brazierFireUniforms.length !== moodFlameSeen) {
+        // Yeni alev shader'ları: temel renkleri sakla (sadece sakin haldeyken, yoksa kızıl rengi temel sanırız)
+        if (moodCheck === 0) {
+          moodFlameSeen = brazierFireUniforms.length;
+          moodFlameBase = brazierFireUniforms
+            .filter((u) => u.uBaseColor)
+            .map((u) => ({ u, base: u.uBaseColor.value.clone(), mid: u.uMidColor.value.clone(), tip: u.uTipColor.value.clone() }));
+          moodLastCheck = -1;
+        }
+      }
+      // Değişmeyen karede renk hesaplarını atla
+      if (moodCheck === moodLastCheck && moodEnd === moodLastEnd) return;
+      moodLastCheck = moodCheck;
+      moodLastEnd = moodEnd;
+      const redMix = moodCheck * 0.6;
+      for (let i = 0; i < brazierLights.length; i++) {
+        brazierLights[i].color.copy(moodLightBase[i]).lerp(moodRed, redMix);
+      }
+      for (let i = 0; i < brazierGlowSprites.length; i++) {
+        moodTmp.copy(moodSpriteBase[i]).lerp(moodRed, redMix);
+        brazierGlowSprites[i].material.color.copy(moodTmp);
+      }
+      for (const f of moodFlameBase) {
+        f.u.uBaseColor.value.copy(f.base).lerp(moodFlameRed.base, redMix * 0.8);
+        f.u.uMidColor.value.copy(f.mid).lerp(moodFlameRed.mid, redMix * 0.8);
+        f.u.uTipColor.value.copy(f.tip).lerp(moodFlameRed.tip, redMix * 0.8);
+      }
+      if (scene.fog) scene.fog.density = MOOD_FOG_BASE * (1 + 1.4 * moodEnd);
+      renderer.toneMappingExposure = MOOD_EXPOSURE_BASE * (1 - 0.18 * moodEnd);
+    }
+    window.__wizardChessMood = () => ({ check: moodCheck, end: moodEnd, fog: scene.fog ? scene.fog.density : 0, quality: graphicsQuality, anim: animSpeedMode });
+
+    // =========================================================================
     // Main Animation Loop
     // =========================================================================
     let elapsedTotal = 0;
@@ -5399,8 +5491,9 @@ export function initWizardChess() {
       }
       const prevCamPos = camera.position.clone();
 
+      const moveDt = animSpeedMode === 'fast' && (isAnimatingMove || activeMoveTweens.length > 0) ? dt * FAST_ANIM_SCALE : dt;
       for (const mixer of activeMixers) {
-        mixer.update(dt);
+        mixer.update(moveDt);
       }
 
       // Feature 3c: Advance pre-move piece selection & valid-squares highlight beat before executing scripted move
@@ -5419,8 +5512,19 @@ export function initWizardChess() {
       }
 
       for (let i = activeMoveTweens.length - 1; i >= 0; i--) {
-        const done = activeMoveTweens[i](dt);
+        const done = activeMoveTweens[i](moveDt);
         if (done) activeMoveTweens.splice(i, 1);
+      }
+      if (animSpeedMode === 'instant' && activeMoveTweens.length > 0) {
+        // Anlık mod: kalan animasyonu sabit küçük adımlarla bu karede bitir (tween'ler küçük dt bekler)
+        let guard = 0;
+        while (activeMoveTweens.length > 0 && guard < 240) {
+          guard++;
+          for (let i = activeMoveTweens.length - 1; i >= 0; i--) {
+            const done = activeMoveTweens[i](0.05);
+            if (done) activeMoveTweens.splice(i, 1);
+          }
+        }
       }
 
       // Feature 4: Video-game style WASD + R/F camera translation AND Arrow-key camera rotation
@@ -5600,12 +5704,15 @@ export function initWizardChess() {
           Math.sin(elapsedTotal * 5.2 + seed) * 0.045 +
           Math.cos(elapsedTotal * 8.4 + seed * 1.3) * 0.025;
       }
+      updateCathedralMood(dt);
       for (let i = 0; i < brazierLights.length; i++) {
         const baseInt = brazierLights[i].userData.baseIntensity || 3.2;
         brazierLights[i].intensity =
-          baseInt +
-          Math.sin(elapsedTotal * 5.6 + i * 1.7) * 0.28 +
-          Math.cos(elapsedTotal * 9.1 + i) * 0.16;
+          (baseInt +
+            Math.sin(elapsedTotal * 5.6 + i * 1.7) * 0.28 +
+            Math.cos(elapsedTotal * 9.1 + i) * 0.16) *
+          (1 + 0.25 * moodCheck) *
+          (1 - 0.3 * moodEnd);
       }
 
       if (isAnimatingMove || activeMoveTweens.length > 0 || shatterDebris.length > 0 || checkmateState.active) {

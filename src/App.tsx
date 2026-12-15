@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { initWizardChess } from './wizardChessEngine.js';
 import {
   BOTS,
@@ -24,8 +24,10 @@ import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLoca
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
+import { ACHIEVEMENTS, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -110,6 +112,8 @@ type GameResult = {
   storyNote?: string;
   firstWin: boolean;
   assisted: boolean;
+  /** Bu maçta açılan başarımlar */
+  achievements?: Achievement[];
 };
 
 type OnlineModule = typeof import('./game/online');
@@ -140,7 +144,15 @@ type WizardApi = {
   requestHint?: () => Promise<unknown>;
   applySkin?: (o: { pieces?: unknown; board?: unknown }) => void;
   setCinematicCaptures?: (v: boolean) => void;
+  setAnimSpeed?: (mode: string) => void;
+  setGraphicsQuality?: (q: string) => void;
+  setAtmosphere?: (v: boolean) => void;
 };
+
+/** Şah matta sonuç penceresi, şahın devrilme sahnesi bitince açılır; hızlı modlarda daha erken */
+function mateDelay(mode: string) {
+  return mode === 'instant' ? 1200 : mode === 'fast' ? 2600 : 5200;
+}
 
 function api(): WizardApi {
   return ((window as unknown as { wizardChess?: WizardApi }).wizardChess || {}) as WizardApi;
@@ -208,6 +220,11 @@ export default function App() {
   const evalRunnerRef = useRef<ReturnType<typeof createRunner> | null>(null);
   const evalSeqRef = useRef(0);
   const assistRef = useRef(false);
+  // Başarımlar için: oyuncu bu maçta vezirini kaybetti mi
+  const lostQueenRef = useRef(false);
+  // Zafer kartı
+  const [cardOpen, setCardOpen] = useState(false);
+  const cardCanvasRef = useRef<HTMLCanvasElement>(null);
   const gameIdRef = useRef(0);
   const resultHandledRef = useRef(-1);
   const botRef = useRef(bot);
@@ -439,8 +456,10 @@ export default function App() {
   useEffect(() => {
     setSoundEnabled(profile.settings.sound);
     setVolume(profile.settings.volume);
-    api().setCinematicCaptures?.(profile.settings.cinematic);
-  }, [profile.settings]);
+    api().setAnimSpeed?.(profile.settings.animSpeed);
+    api().setGraphicsQuality?.(profile.settings.gfx);
+    api().setAtmosphere?.(profile.settings.atmosphere !== false);
+  }, [profile.settings, engineReady]);
 
   // Motor olayları
   useEffect(() => {
@@ -458,6 +477,17 @@ export default function App() {
       });
       const co = clockOnRef.current;
       if (co && co.inc > 0 && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
+      if (botRef.current.id !== 'hotseat') {
+        if (d.color !== playerColorRef.current && d.capturedType === 'queen') lostQueenRef.current = true;
+        if (d.color === playerColorRef.current) {
+          const fresh = newOnes(profileRef.current, moveAchievements(d));
+          if (fresh.length) {
+            updateProfile((prev) => grant(prev, fresh));
+            showToast(`Başarım açıldı: ${fresh.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${fresh.reduce((n, a) => n + a.reward, 0)} altın)`);
+            play('coin');
+          }
+        }
+      }
       const sess = onlineRef.current;
       if (sess && onlineModRef.current && d.color === sess.color) {
         onlineModRef.current
@@ -515,7 +545,7 @@ export default function App() {
             setShowResult(true);
             play(d.result === 'draw' ? 'draw' : 'win');
           },
-          d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900
+          d.reason === 'checkmate' ? mateDelay(profileRef.current.settings.animSpeed) : d.reason === 'resign' ? 200 : 900
         );
         return;
       }
@@ -560,8 +590,31 @@ export default function App() {
           else storyNote = realm.outro;
         } else storyNote = `${b.name} bu sefer kazandı. Tekrar dene, büyücü.`;
       }
-      updateProfile((prev) => ({
+      // Başarımlar: bu maçın sonucu işlenmiş profile göre
+      const mateWin = outcome === 'win' && d.reason === 'checkmate';
+      const projected = {
+        ...p,
+        rating: newRating,
+        games: p.games + 1,
+        story: storyProgress ? { ...(p.story || {}), [storyProgress[0]]: storyProgress[1] } : p.story || {},
+        feats: { mates: (p.feats?.mates || 0) + (mateWin ? 1 : 0) },
+        bots: { ...p.bots, [b.id]: { ...prevBot, wins: prevBot.wins + (outcome === 'win' ? 1 : 0) } }
+      };
+      const earned = newOnes(
+        p,
+        gameAchievements(projected, {
+          outcome,
+          reason: d.reason,
+          botId: b.id,
+          ply: d.ply,
+          clock: Boolean(clockOnRef.current),
+          lostQueen: lostQueenRef.current
+        })
+      );
+      const achGold = earned.reduce((n, a) => n + a.reward, 0);
+      updateProfile((prev) => grant({
         ...prev,
+        feats: { mates: (prev.feats?.mates || 0) + (mateWin ? 1 : 0) },
         gold: prev.gold + gold + storyBonus,
         story: storyProgress ? { ...(prev.story || {}), [storyProgress[0]]: storyProgress[1] } : prev.story || {},
         ownedPieces: storyUnlock && !prev.ownedPieces.includes(storyUnlock.pieces) ? [...prev.ownedPieces, storyUnlock.pieces] : prev.ownedPieces,
@@ -580,10 +633,21 @@ export default function App() {
             draws: prevBot.draws + (outcome === 'draw' ? 1 : 0)
           }
         }
-      }));
+      }, earned));
       setOppOffline(null);
-      setResult({ outcome, winner: d.result, reason: d.reason, gold: gold + storyBonus, storyNote, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
-      const delay = d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900;
+      setResult({
+        outcome,
+        winner: d.result,
+        reason: d.reason,
+        gold: gold + storyBonus + achGold,
+        storyNote,
+        ratingDelta: newRating - p.rating,
+        newRating,
+        firstWin: firstWin && !online,
+        assisted,
+        achievements: earned
+      });
+      const delay = d.reason === 'checkmate' ? mateDelay(profileRef.current.settings.animSpeed) : d.reason === 'resign' ? 200 : 900;
       const gid = gameIdRef.current;
       window.setTimeout(() => {
         if (gameIdRef.current !== gid) return;
@@ -614,7 +678,7 @@ export default function App() {
       window.removeEventListener('wc:check', onCheck);
       window.removeEventListener('wc:gameover', onGameOver);
     };
-  }, [applyEquipped, updateProfile]);
+  }, [applyEquipped, updateProfile, showToast]);
 
   // Altın sayacı animasyonu
   useEffect(() => {
@@ -817,6 +881,8 @@ export default function App() {
     setBot(b);
     setPlayerColor(color);
     setMoves([]);
+    lostQueenRef.current = false;
+    setCardOpen(false);
     setCheck(null);
     setResult(null);
     setShowResult(false);
@@ -830,7 +896,7 @@ export default function App() {
     screenRef.current = 'game';
     botRef.current = b;
     playerColorRef.current = color;
-    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.cinematic, online, hotseat });
+    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat });
     play('start');
   };
 
@@ -1285,7 +1351,7 @@ export default function App() {
             </button>
             <button className="menu-btn" id="btn-menu-profile" onClick={() => openScreen('profile')}>
               <span className="menu-btn-icon">♛</span> Profil
-              <span className="menu-btn-sub">İstatistikler</span>
+              <span className="menu-btn-sub">İstatistikler ve başarımlar</span>
             </button>
             <button className="menu-btn" id="btn-menu-multiplayer" onClick={() => openScreen('multiplayer')}>
               <span className="menu-btn-icon">⚇</span> Çok Oyunculu
@@ -1713,6 +1779,27 @@ export default function App() {
                 })}
               </tbody>
             </table>
+            <h3>
+              Başarımlar{' '}
+              <small className="ach-count">
+                {ACHIEVEMENTS.filter((a) => profile.achievements?.[a.id]).length}/{ACHIEVEMENTS.length}
+              </small>
+            </h3>
+            <div className="ach-grid" id="ach-grid">
+              {ACHIEVEMENTS.map((a) => {
+                const at = profile.achievements?.[a.id];
+                return (
+                  <div key={a.id} className={`ach-card ${at ? 'done' : 'locked'}`} title={at ? `Açıldı: ${new Date(at).toLocaleDateString('tr-TR')}` : 'Henüz açılmadı'}>
+                    <span className="ach-icon">{at ? a.icon : '🔒'}</span>
+                    <span className="ach-text">
+                      <b>{a.name}</b>
+                      <small>{a.desc}</small>
+                    </span>
+                    <span className="ach-reward">+{a.reward}</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1743,15 +1830,61 @@ export default function App() {
                 onMouseUp={() => play('move')}
               />
             </label>
+            <div className="toggle-row">
+              <span>
+                Animasyon hızı
+                <small>Sinematik: taş almalar düello sahnesiyle. Hızlı: sahnesiz, iki kat hızlı. Anlık: taşlar hemen yerine geçer.</small>
+              </span>
+              <div className="seg" id="set-anim">
+                {(
+                  [
+                    ['cinematic', 'Sinematik'],
+                    ['fast', 'Hızlı'],
+                    ['instant', 'Anlık']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    id={`set-anim-${id}`}
+                    className={profile.settings.animSpeed === id ? 'active' : ''}
+                    onClick={() =>
+                      updateProfile((prev) => ({ ...prev, settings: { ...prev.settings, animSpeed: id, cinematic: id === 'cinematic' } }))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="toggle-row">
+              <span>
+                Grafik kalitesi
+                <small>Oyun yavaşsa Orta ya da Düşük seç. Düşük gölgeleri kapatır ve çözünürlüğü azaltır.</small>
+              </span>
+              <div className="seg" id="set-gfx">
+                {(
+                  [
+                    ['high', 'Yüksek'],
+                    ['medium', 'Orta'],
+                    ['low', 'Düşük']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-gfx-${id}`} className={profile.settings.gfx === id ? 'active' : ''} onClick={() => setSetting('gfx', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="toggle-row">
               <span>
-                Sinematik taş alma animasyonları
-                <small>Kapalıyken taş alma hamleleri hızlı oynanır</small>
+                Tepkisel katedral
+                <small>Şah çekilince meşaleler kızıla döner, maç bitince ışık kısılır ve sis koyulaşır</small>
               </span>
               <input
                 type="checkbox"
-                checked={profile.settings.cinematic}
-                onChange={(e) => setSetting('cinematic', e.target.checked)}
+                id="set-atmosphere"
+                checked={profile.settings.atmosphere !== false}
+                onChange={(e) => setSetting('atmosphere', e.target.checked)}
               />
             </label>
             <label className="toggle-row">
@@ -2248,8 +2381,27 @@ export default function App() {
                 </div>
               )}
               {result.firstWin && <div className="result-note">İlk galibiyet bonusu: ödül ×2!</div>}
+              {result.achievements && result.achievements.length > 0 && (
+                <div className="result-ach" id="result-ach">
+                  {result.achievements.map((a) => (
+                    <div key={a.id} className="ach-pill" title={a.desc}>
+                      <span className="ach-icon">{a.icon}</span>
+                      <span>
+                        <b>Başarım: {a.name}</b>
+                        <small>+{a.reward} altın</small>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
+              )}
+              {!isHotseat && result.outcome === 'win' && (
+                <button className="analyze-btn card-btn" id="btn-victory-card" onClick={() => setCardOpen(true)}>
+                  <span>🏆</span> Zafer Kartı
+                  <small>Berk Elmalı mühürlü kartı kaydet ya da panoya kopyala</small>
+                </button>
               )}
               {moves.length >= 2 && (
                 <button className="analyze-btn" id="btn-analyze" onClick={runAnalysis}>
@@ -2373,6 +2525,59 @@ export default function App() {
                   }}
                 >
                   Vazgeç
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Zafer kartı */}
+        {cardOpen && result && (
+          <div className="modal-backdrop" onClick={() => setCardOpen(false)}>
+            <div className="modal card-modal" id="card-modal" onClick={(e) => e.stopPropagation()}>
+              <h2>Zafer Kartı</h2>
+              <VictoryCanvas
+                canvasRef={cardCanvasRef}
+                info={{
+                  playerName: profile.name,
+                  opponent: bot.name,
+                  opponentElo: isOnline ? undefined : bot.elo,
+                  opponentAvatar: bot.avatar,
+                  reason: REASON_TEXT[result.reason] || result.reason,
+                  moves: Math.ceil(moves.length / 2),
+                  rating: result.newRating,
+                  ratingDelta: result.ratingDelta,
+                  note: storyCtx ? `Hikâye modu · ${STORY[storyCtx.realm].name}` : bot.quote
+                }}
+              />
+              <div className="modal-actions">
+                <button
+                  className="modal-btn primary"
+                  id="btn-card-save"
+                  onClick={async () => {
+                    const c = cardCanvasRef.current;
+                    if (!c) return;
+                    const d = new Date();
+                    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+                    const ok = await saveCard(c, `WizardChess-zafer-${stamp}.png`);
+                    showToast(ok ? 'Zafer kartı kaydediliyor' : 'Kart kaydedilemedi');
+                  }}
+                >
+                  Kaydet (PNG)
+                </button>
+                <button
+                  className="modal-btn"
+                  id="btn-card-copy"
+                  onClick={async () => {
+                    const c = cardCanvasRef.current;
+                    const ok = c ? await copyCard(c) : false;
+                    showToast(ok ? 'Kart panoya kopyalandı. Sohbete yapıştırabilirsin.' : 'Kart panoya kopyalanamadı, Kaydet ile dene');
+                  }}
+                >
+                  Panoya Kopyala
+                </button>
+                <button className="modal-btn ghost" onClick={() => setCardOpen(false)}>
+                  Kapat
                 </button>
               </div>
             </div>
@@ -2520,4 +2725,14 @@ function AnalysisView({ data, whiteName, blackName }: { data: Analysis; whiteNam
       </div>
     </div>
   );
+}
+
+/** Zafer kartını canvas'a çizer (bilgi değişince yeniden çizer) */
+function VictoryCanvas({ info, canvasRef }: { info: Parameters<typeof drawVictoryCard>[1]; canvasRef: RefObject<HTMLCanvasElement | null> }) {
+  const key = JSON.stringify(info);
+  useEffect(() => {
+    if (canvasRef.current) drawVictoryCard(canvasRef.current, info);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return <canvas ref={canvasRef} className="victory-canvas" width={1200} height={630} />;
 }

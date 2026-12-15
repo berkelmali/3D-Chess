@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v1.7.0 (15 Aralık 2026)
+Son güncelleme: v1.8.0 (15 Aralık 2026)
 
 ---
 
@@ -44,9 +44,9 @@ Son güncelleme: v1.7.0 (15 Aralık 2026)
 - **+** Satranç saati: 1+0, 3+2, 10+0 ve süresiz (v1.6)
 - **+** Hamle listesi, geri alma, yenen taş ikonları ve malzeme farkı (v1.1)
 - **+** Terfi seçim penceresi (v1.6)
-- **~** Animasyon hızı: sinematik taş alma animasyonları ayarlardan kapatılabiliyor (v1.1). Sinematik, hızlı ve anlık seçeneklerinin hepsi henüz yok.
+- **+** Animasyon hızı: Sinematik, Hızlı ve Anlık seçenekleri (v1.8)
 - Premove: rakip düşünürken sıradaki hamleyi önceden sıraya alma
-- Grafik kalitesi ayarı (zayıf bilgisayarlar için)
+- **+** Grafik kalitesi ayarı: Yüksek, Orta, Düşük (v1.8)
 - İngilizce arayüz
 
 ## 4. Oyun modları
@@ -68,7 +68,7 @@ Son güncelleme: v1.7.0 (15 Aralık 2026)
 - **+** Ses efektleri: hamle, taş alma, rok, şah, terfi, kazanma ve kaybetme (v1.1)
 - **+** Temalı taş ve tahta setleri: Mısır, Viking, Japon, Maya ve diğer skinler (v1.4)
 - Müzik ve her temaya özel ambiyans
-- Tepkisel katedral: şahta meşaleler kızıla döner, oyun sonunda ışık ve sis koyulaşır
+- **+** Tepkisel katedral: şahta meşaleler kızıla döner, oyun sonunda ışık kısılır ve sis koyulaşır. Ayarlardan kapatılabilir. (v1.8)
 - Katedral, Buz Mabedi ve Obsidyen Mahzen gibi farklı mekân temaları
 - Prosedürel 3D ses: mermer sürtünmesi, kılıç çarpışması, gotik çan, meşale çıtırtısı
 - Sesli hamle komutu ("At f3", "kısa rok"): **ertelendi**. Electron'da tarayıcının konuşma tanıma özelliği çalışmıyor. Çevrimdışı alternatif Vosk, yaklaşık 50 MB model ekler.
@@ -79,8 +79,8 @@ Son güncelleme: v1.7.0 (15 Aralık 2026)
 - **+** Mağaza: skinler ve tema paketleri (v1.1, v1.4)
 - **+** Hesap sistemi: e-posta ve şifreyle giriş, bulutta profil (v1.3)
 - **+** "Berk Elmalı" mührü ve Hakkında ekranı (v1.5)
-- Başarımlar (achievements)
-- Berk Elmalı mühürlü, paylaşılabilir zafer kartı (görsel)
+- **+** Başarımlar: 14 başarım, altın ödüllü, profilde listelenir (v1.8)
+- **+** Berk Elmalı mühürlü, paylaşılabilir zafer kartı: PNG kaydet veya panoya kopyala (v1.8)
 - Büyücü rütbeleri: Çırak, Kâhin, Şövalye, Katedral Muhafızı, Başbüyücü
 
 ## 7. Online
