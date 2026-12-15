@@ -9,7 +9,7 @@ import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './
 const THREE = THREE_NS;
 const SkeletonUtils = { clone: cloneSkeleton };
 
-export function initWizardChess() {
+export function initCathedralMate() {
     // =========================================================================
     // Constants & Board Coordinates
     // =========================================================================
@@ -389,8 +389,8 @@ export function initWizardChess() {
         const dEnd = Math.hypot(x1 - p.x, z1 - p.z);
 
         if (dSeg < p.r || dEnd < p.r) {
-          if (typeof window.__wizardChessTelemetry === 'object' && window.__wizardChessTelemetry && p.isColumn) {
-            window.__wizardChessTelemetry.columnDeflections = (window.__wizardChessTelemetry.columnDeflections || 0) + 1;
+          if (typeof window.__cathedralMateTelemetry === 'object' && window.__cathedralMateTelemetry && p.isColumn) {
+            window.__cathedralMateTelemetry.columnDeflections = (window.__cathedralMateTelemetry.columnDeflections || 0) + 1;
           }
 
           if (isContinuousStep) {
@@ -528,19 +528,19 @@ export function initWizardChess() {
       clampPointToCathedralRoom(curPos, false);
 
       // Update minimum column clearance telemetry across all 12 freestanding columns
-      if (typeof window.__wizardChessTelemetry === 'object' && window.__wizardChessTelemetry) {
+      if (typeof window.__cathedralMateTelemetry === 'object' && window.__cathedralMateTelemetry) {
         let minClear = Infinity;
         for (const p of CATHEDRAL_SOLID_PILLARS) {
           if (!p.isColumn) continue;
           const d = Math.hypot(curPos.x - p.x, curPos.z - p.z);
           if (d < minClear) minClear = d;
         }
-        window.__wizardChessTelemetry.lastColumnClearance = Number(minClear.toFixed(3));
+        window.__cathedralMateTelemetry.lastColumnClearance = Number(minClear.toFixed(3));
         if (
-          window.__wizardChessTelemetry.minColumnClearance === undefined ||
-          minClear < window.__wizardChessTelemetry.minColumnClearance
+          window.__cathedralMateTelemetry.minColumnClearance === undefined ||
+          minClear < window.__cathedralMateTelemetry.minColumnClearance
         ) {
-          window.__wizardChessTelemetry.minColumnClearance = Number(minClear.toFixed(3));
+          window.__cathedralMateTelemetry.minColumnClearance = Number(minClear.toFixed(3));
         }
       }
     }
@@ -948,6 +948,18 @@ export function initWizardChess() {
       const fh = 0.03;
       const len = (inner + fw) * 2;
       const geo = new THREE.BoxGeometry(len, fh, fw);
+      // Şerit desenini karelere hizala: desen tekrarı tam kare sayısına denk gelsin,
+      // tahtanın ortası (iki kare arası) desen tekrarının sınırına otursun. Böylece kenardaki
+      // a–h / 1–8 koordinatları her karede desenin aynı yerine düşer.
+      const period = (mats.frame.userData && mats.frame.userData.periodSquares) || 4;
+      const rep = len / (period * BOARD_SQ_SIZE);
+      for (const t of [mats.frame.map, mats.frame.metalnessMap]) {
+        if (!t) continue;
+        t.wrapS = THREE.RepeatWrapping;
+        t.repeat.x = rep;
+        t.offset.x = -0.5 * rep;
+        t.needsUpdate = true;
+      }
       for (let i = 0; i < 4; i++) {
         const bar = new THREE.Mesh(geo, mats.frame);
         const a = (i * Math.PI) / 2;
@@ -1465,7 +1477,7 @@ export function initWizardChess() {
       }
 
       document.getElementById('loading-overlay')?.classList.add('hidden');
-      emitGameEvent('wc:ready', {});
+      emitGameEvent('cm:ready', {});
     }
 
     // =========================================================================
@@ -1492,6 +1504,10 @@ export function initWizardChess() {
     let aiThinking = false;
     let aiRequestSeq = 0;
     let cinematicCaptures = true;
+    // Animasyon hızı: 'cinematic' (varsayılan), 'fast' (taş alma sinematiği yok, hareketler ~2 kat hızlı),
+    // 'instant' (hamle animasyonu aynı karede tamamlanır)
+    let animSpeedMode = 'cinematic';
+    const FAST_ANIM_SCALE = 2.2;
     let positionKeys = [];        // üç kez tekrar tespiti
     let halfmoveClock = 0;        // 50 hamle kuralı
     let enPassantTarget = null;   // geçerken alma karesi {r,c}: son hamle iki kare piyon ilerlemesiyse
@@ -1582,7 +1598,7 @@ export function initWizardChess() {
 
     // Multiplayer State
     let roomCode = null;
-    let playerToken = localStorage.getItem('wizard_chess_token') || '';
+    let playerToken = localStorage.getItem('cathedral_mate_token') || '';
     let roomEventSource = null;
     let roomPollTimer = null;
     let appliedMoveSeq = 0;
@@ -1597,7 +1613,7 @@ export function initWizardChess() {
       minColumnClearance: Infinity,
       lastColumnClearance: Infinity
     };
-    window.__wizardChessTelemetry = cameraTelemetry;
+    window.__cathedralMateTelemetry = cameraTelemetry;
 
     let activeCamTransition = null; // { startPos, endPos, startTarget, endTarget, elapsed, duration }
 
@@ -1704,6 +1720,8 @@ export function initWizardChess() {
       root.traverse((child) => {
         child.userData.piece = pieceObj;
       });
+      // Hızlı animasyon modunda sadece hareket eden taşın klibi hızlanır, boştaki taşların nefes alması değil
+      if (mixer) mixer.__piece = pieceObj;
 
       playPieceClip(pieceObj, 'Idle', true, 0);
       return pieceObj;
@@ -1750,6 +1768,7 @@ export function initWizardChess() {
       }
       nextAction.fadeIn(fadeSeconds).play();
       piece.currentAction = nextAction;
+      piece.currentIsIdle = isIdle;
       if (piece.mixer) {
         piece.mixer.update(0.016);
       }
@@ -1937,7 +1956,7 @@ export function initWizardChess() {
       renderer.shadowMap.needsUpdate = true;
       updateTurnUI();
       if (typeof updateScriptBarUI === 'function') updateScriptBarUI();
-      emitGameEvent('wc:reset', { playerColor });
+      emitGameEvent('cm:reset', { playerColor });
       maybeScheduleAIMove();
     }
 
@@ -2226,17 +2245,28 @@ export function initWizardChess() {
       cv.width = 64;
       cv.height = 64;
       const g = cv.getContext('2d');
-      g.font = 'bold 44px Georgia, serif';
+      // Koyu madalyon zemin: rakam, altındaki şerit deseninden bağımsız okunur
+      const bgGrad = g.createRadialGradient(28, 26, 4, 32, 32, 30);
+      bgGrad.addColorStop(0, 'rgba(38,28,18,0.92)');
+      bgGrad.addColorStop(1, 'rgba(10,8,6,0.88)');
+      g.fillStyle = bgGrad;
+      g.beginPath();
+      g.arc(32, 32, 27, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = 'rgba(232,195,90,0.9)';
+      g.lineWidth = 3;
+      g.stroke();
+      g.font = 'bold 36px Georgia, serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.shadowColor = 'rgba(0,0,0,0.9)';
-      g.shadowBlur = 6;
+      g.shadowBlur = 4;
       g.fillStyle = '#f5d76e';
       g.fillText(text, 32, 34);
       const tex = new THREE.CanvasTexture(cv);
       tex.colorSpace = THREE.SRGBColorSpace;
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
-      sp.scale.set(0.085, 0.085, 0.085);
+      sp.scale.set(0.1, 0.1, 0.1);
       return sp;
     }
     (function buildCoords() {
@@ -2817,7 +2847,7 @@ export function initWizardChess() {
         }
         clearAnnotationsSafe();
       setLastMoveHighlight({ fromR, fromC, toR, toC });
-        emitGameEvent('wc:move', {
+        emitGameEvent('cm:move', {
           san: sanFinal,
           color: piece.color,
           pieceType: piece.type,
@@ -3133,14 +3163,14 @@ export function initWizardChess() {
       const seqAtStart = aiRequestSeq;
       const turnAtStart = currentTurn;
       const plyAtStart = moveHistory.length;
-      emitGameEvent('wc:thinking', { thinking: true });
+      emitGameEvent('cm:thinking', { thinking: true });
       const started = performance.now();
       computeMoveAsync(botLevel).then((chosen) => {
         // Bot en az ~0.45 sn düşünsün (doğal his)
         const wait = Math.max(0, 450 - (performance.now() - started));
         setTimeout(() => {
           aiThinking = false;
-          emitGameEvent('wc:thinking', { thinking: false });
+          emitGameEvent('cm:thinking', { thinking: false });
           if (!gameActive || gameOver || currentTurn !== turnAtStart || moveHistory.length !== plyAtStart) return;
           if (seqAtStart !== aiRequestSeq) return;
           let mv = chosen;
@@ -3760,7 +3790,7 @@ export function initWizardChess() {
         subEl.textContent = `${winnerName} Triumphs • The ${defeatedName} King Has Fallen`;
       }
       void overlay;
-      emitGameEvent('wc:checkmate-cinematic-done', { winner: winnerColor, defeated: defeatedColor });
+      emitGameEvent('cm:checkmate-cinematic-done', { winner: winnerColor, defeated: defeatedColor });
       checkmateState.bannerVisible = true;
     }
 
@@ -4018,7 +4048,7 @@ export function initWizardChess() {
         clearTimeout(aiTimer);
         aiTimer = null;
       }
-      emitGameEvent('wc:gameover', { ...payload, playerColor, ply: moveHistory.length });
+      emitGameEvent('cm:gameover', { ...payload, playerColor, ply: moveHistory.length });
     }
 
     // Şah çekilen şahın altındaki kırmızı, nabız gibi atan halka
@@ -4120,7 +4150,7 @@ export function initWizardChess() {
       const checkKey = inCheck && legalMoves.length > 0 ? `${moveHistory.length}:${currentTurn}` : '';
       if (checkKey !== lastCheckKey) {
         lastCheckKey = checkKey;
-        emitGameEvent('wc:check', {
+        emitGameEvent('cm:check', {
           inCheck: Boolean(checkKey),
           color: checkKey ? currentTurn : null,
           escapeMoves: checkKey ? legalMoves.length : 0
@@ -4309,7 +4339,7 @@ export function initWizardChess() {
           if (mover && mover.type === 'pawn' && (move.r === 0 || move.r === 7)) {
             // Terfi: oyuncuya hangi taşa terfi edeceğini sor
             pendingPromotion = { fromR: selectedSquare.r, fromC: selectedSquare.c, toR: move.r, toC: move.c, color: mover.color };
-            emitGameEvent('wc:promotion-request', { ...pendingPromotion });
+            emitGameEvent('cm:promotion-request', { ...pendingPromotion });
             return;
           }
           executeChessMove(selectedSquare.r, selectedSquare.c, move.r, move.c);
@@ -4341,7 +4371,7 @@ export function initWizardChess() {
     let staticBroadcastChannel = null;
     try {
       if (typeof BroadcastChannel !== 'undefined') {
-        staticBroadcastChannel = new BroadcastChannel('wizard_chess_mp_channel');
+        staticBroadcastChannel = new BroadcastChannel('cathedral_mate_mp_channel');
         staticBroadcastChannel.onmessage = (ev) => {
           const msg = ev.data;
           if (msg && msg.type === 'room_state' && msg.room && msg.room.code === roomCode) {
@@ -4352,7 +4382,7 @@ export function initWizardChess() {
     } catch (e) {}
 
     window.addEventListener('storage', (ev) => {
-      if (ev.key === `wizard_chess_room_${roomCode}` && ev.newValue) {
+      if (ev.key === `cathedral_mate_room_${roomCode}` && ev.newValue) {
         try {
           applyRemoteRoomState(JSON.parse(ev.newValue));
         } catch (e) {}
@@ -4361,7 +4391,7 @@ export function initWizardChess() {
 
     function getStaticRoom(code) {
       try {
-        const raw = localStorage.getItem(`wizard_chess_room_${code}`);
+        const raw = localStorage.getItem(`cathedral_mate_room_${code}`);
         return raw ? JSON.parse(raw) : null;
       } catch (e) {
         return null;
@@ -4370,7 +4400,7 @@ export function initWizardChess() {
 
     function saveAndBroadcastStaticRoom(room) {
       try {
-        localStorage.setItem(`wizard_chess_room_${room.code}`, JSON.stringify(room));
+        localStorage.setItem(`cathedral_mate_room_${room.code}`, JSON.stringify(room));
       } catch (e) {}
       try {
         if (staticBroadcastChannel) {
@@ -4383,7 +4413,7 @@ export function initWizardChess() {
       if (!playerToken) {
         playerToken = 'tok_' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
         try {
-          localStorage.setItem('wizard_chess_token', playerToken);
+          localStorage.setItem('cathedral_mate_token', playerToken);
         } catch (e) {}
       }
       return playerToken;
@@ -4567,7 +4597,7 @@ export function initWizardChess() {
 
       playerToken = data.playerToken;
       try {
-        localStorage.setItem('wizard_chess_token', playerToken);
+        localStorage.setItem('cathedral_mate_token', playerToken);
       } catch (e) {}
       scriptedGameActive = false;
       gameMode = 'multi';
@@ -4635,7 +4665,7 @@ export function initWizardChess() {
 
       playerToken = data.playerToken;
       try {
-        localStorage.setItem('wizard_chess_token', playerToken);
+        localStorage.setItem('cathedral_mate_token', playerToken);
       } catch (e) {}
       scriptedGameActive = false;
       gameMode = 'multi';
@@ -4923,7 +4953,7 @@ export function initWizardChess() {
     // =========================================================================
     // Programmatic API for Automated Verification & Camera Inspection
     // =========================================================================
-    window.wizardChess = {
+    window.cathedralMate = {
       setCameraPreset,
       setCameraPose,
       setCameraLook: setCameraPose,
@@ -5139,7 +5169,7 @@ export function initWizardChess() {
 
           ctx.fillStyle = '#d4af37';
           ctx.font = 'bold 13px Inter, sans-serif';
-          ctx.fillText('WIZARD CHESS', 30, 42);
+          ctx.fillText('CATHEDRAL MATE', 30, 42);
 
           const turnStr = document.getElementById('turn-text')?.textContent || '';
           const modeStr = document.getElementById('mode-badge')?.textContent || '';
@@ -5195,7 +5225,7 @@ export function initWizardChess() {
       }
     };
 
-    window.wizardChess.stepBy = (seconds, steps = 24) => {
+    window.cathedralMate.stepBy = (seconds, steps = 24) => {
       const subDt = seconds / steps;
       for (let i = 0; i < steps; i++) {
         stepScene(subDt, false);
@@ -5217,7 +5247,7 @@ export function initWizardChess() {
       orbitControls.autoRotateSpeed = pose.speed;
     }
 
-    window.wizardChess.enterMenu = (kind = 'menu') => {
+    window.cathedralMate.enterMenu = (kind = 'menu') => {
       aiRequestSeq++;
       onlineMode = false;
       hotseatMode = false;
@@ -5238,7 +5268,7 @@ export function initWizardChess() {
       setMenuCamera(kind);
     };
 
-    window.wizardChess.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false } = {}) => {
+    window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false } = {}) => {
       botLevel = level;
       onlineMode = Boolean(online);
       hotseatMode = Boolean(hotseat) && !onlineMode;
@@ -5254,11 +5284,44 @@ export function initWizardChess() {
       resetChessBoard(true, false);
     };
 
-    window.wizardChess.setCinematicCaptures = (v) => {
+    window.cathedralMate.setCinematicCaptures = (v) => {
       cinematicCaptures = Boolean(v);
     };
 
-    window.wizardChess.resign = () => {
+    window.cathedralMate.setAnimSpeed = (mode) => {
+      animSpeedMode = mode === 'fast' || mode === 'instant' ? mode : 'cinematic';
+      cinematicCaptures = animSpeedMode === 'cinematic';
+    };
+
+    // Grafik kalitesi: 'high' | 'medium' | 'low' (zayıf bilgisayarlar için)
+    let graphicsQuality = 'high';
+    window.cathedralMate.setGraphicsQuality = (q) => {
+      const next = q === 'medium' || q === 'low' ? q : 'high';
+      if (next === graphicsQuality) return;
+      graphicsQuality = next;
+      // Yüksek: tam çözünürlük + yumuşak gölge. Orta: en fazla 1x çözünürlük + daha ucuz (sert kenarlı) gölge
+      // filtresi, böylece 1x ekranlarda da fark eder. Düşük: %75 çözünürlük, gölge yok.
+      const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? Math.min(window.devicePixelRatio, 1) : 0.75;
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      const wantShadows = next !== 'low';
+      const wantType = next === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      if (renderer.shadowMap.enabled !== wantShadows || renderer.shadowMap.type !== wantType) {
+        renderer.shadowMap.enabled = wantShadows;
+        renderer.shadowMap.type = wantType;
+        scene.traverse((o) => {
+          const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+          for (const m of mats) m.needsUpdate = true;
+        });
+      }
+      renderer.shadowMap.needsUpdate = true;
+    };
+
+    window.cathedralMate.setAtmosphere = (v) => {
+      atmosphereEnabled = Boolean(v);
+    };
+
+    window.cathedralMate.resign = () => {
       if (!gameActive || gameOver) return false;
       gameOver = true;
       aiRequestSeq++;
@@ -5267,7 +5330,7 @@ export function initWizardChess() {
       return true;
     };
 
-    window.wizardChess.takeback = () => {
+    window.cathedralMate.takeback = () => {
       if (!gameActive || gameOver || isAnimatingMove || aiThinking || onlineMode) return false;
       if (moveHistory.length === 0) return false;
       let steps = hotseatMode ? 1 : currentTurn === playerColor ? 2 : 1;
@@ -5281,22 +5344,22 @@ export function initWizardChess() {
       aiRequestSeq++;
       lastCheckKey = '__undo__';
       restoreBoardSnapshot(entry.snapshot);
-      emitGameEvent('wc:undo', { ply: moveHistory.length });
+      emitGameEvent('cm:undo', { ply: moveHistory.length });
       maybeScheduleAIMove();
       return true;
     };
 
-    window.wizardChess.requestHint = requestHint;
+    window.cathedralMate.requestHint = requestHint;
 
     // Online: rakibin hamlesi kuyruğa alınır, eldeki animasyon bitince oynatılır
-    window.wizardChess.applyRemoteMove = (fr, fc, tr, tc, promo) => {
+    window.cathedralMate.applyRemoteMove = (fr, fc, tr, tc, promo) => {
       if (!onlineMode) return false;
       remoteMoveQueue.push([fr, fc, tr, tc, promo || 'queen']);
       return true;
     };
     // Oyuncunun terfi seçimi (arayüzdeki seçim penceresinden)
     // Maç sonu analizi için: her hamleden önceki pozisyon + hamle, ve son pozisyon
-    window.wizardChess.getHistory = () => ({
+    window.cathedralMate.getHistory = () => ({
       positions: moveHistory.map((h) => ({
         cells: h.snapshot.cells,
         turn: h.snapshot.currentTurn,
@@ -5305,10 +5368,10 @@ export function initWizardChess() {
       })),
       final: { cells: boardCells(), turn: currentTurn, ep: enPassantTarget }
     });
-    window.wizardChess.setCoordinates = (v) => {
+    window.cathedralMate.setCoordinates = (v) => {
       coordGroup.visible = Boolean(v);
     };
-    window.wizardChess.resolvePromotion = (type) => {
+    window.cathedralMate.resolvePromotion = (type) => {
       const pp = pendingPromotion;
       pendingPromotion = null;
       if (!pp || type == null) {
@@ -5324,10 +5387,10 @@ export function initWizardChess() {
       const [fr, fc, tr, tc, promo] = remoteMoveQueue.shift();
       if (!executeChessMove(fr, fc, tr, tc, { promotion: promo })) {
         console.warn('Online: rakip hamlesi uygulanamadı', fr, fc, tr, tc);
-        emitGameEvent('wc:desync', { move: [fr, fc, tr, tc] });
+        emitGameEvent('cm:desync', { move: [fr, fc, tr, tc] });
       }
     }
-    window.wizardChess.endGameRemote = ({ result, reason }) => {
+    window.cathedralMate.endGameRemote = ({ result, reason }) => {
       if (!gameActive || resultEmitted) return false;
       gameOver = true;
       emitResultOnce({ result, reason });
@@ -5350,7 +5413,7 @@ export function initWizardChess() {
       }
       mat.needsUpdate = true;
     }
-    window.wizardChess.applySkin = ({ pieces, board } = {}) => {
+    window.cathedralMate.applySkin = ({ pieces, board } = {}) => {
       if (pieces) {
         applyMat(whitePieceMat, pieces.white);
         applyMat(blackPieceMat, pieces.black);
@@ -5366,7 +5429,7 @@ export function initWizardChess() {
       renderer.shadowMap.needsUpdate = true;
     };
 
-    window.wizardChess.getGameState = () => ({
+    window.cathedralMate.getGameState = () => ({
       gameActive,
       gameOver,
       currentTurn,
@@ -5385,6 +5448,65 @@ export function initWizardChess() {
     });
 
     // =========================================================================
+    // Tepkisel katedral: şahta meşaleler kızıla döner, oyun bitince ışık kısılır ve sis koyulaşır
+    // =========================================================================
+    let atmosphereEnabled = true;
+    let moodCheck = 0;
+    let moodEnd = 0;
+    const MOOD_FOG_BASE = scene.fog ? scene.fog.density : 0.015;
+    const MOOD_EXPOSURE_BASE = renderer.toneMappingExposure;
+    const moodRed = new THREE.Color(0xff2a10);
+    const moodTmp = new THREE.Color();
+    const moodLightBase = brazierLights.map((l) => l.color.clone());
+    const moodSpriteBase = brazierGlowSprites.map((sp) => sp.material.color.clone());
+    // Alev shader'ları varlıklar yüklenince oluşur; temel renkleri ilk ihtiyaçta kaydedilir
+    let moodFlameBase = [];
+    let moodFlameSeen = 0;
+    const moodFlameRed = { base: new THREE.Color(0.55, 0.03, 0.01), mid: new THREE.Color(1.0, 0.12, 0.03), tip: new THREE.Color(1.0, 0.35, 0.12) };
+    let moodLastCheck = -1;
+    let moodLastEnd = -1;
+
+    function updateCathedralMood(dt) {
+      const wantCheck = atmosphereEnabled && gameActive && checkMarker.visible && !gameOver ? 1 : 0;
+      const wantEnd = atmosphereEnabled && gameActive && gameOver ? 1 : 0;
+      const k = Math.min(1, dt * 2.2);
+      moodCheck += (wantCheck - moodCheck) * k;
+      moodEnd += (wantEnd - moodEnd) * Math.min(1, dt * 0.8);
+      if (Math.abs(moodCheck - wantCheck) < 0.002) moodCheck = wantCheck;
+      if (Math.abs(moodEnd - wantEnd) < 0.002) moodEnd = wantEnd;
+      if (brazierFireUniforms.length !== moodFlameSeen) {
+        // Yeni alev shader'ları: temel renkleri sakla (sadece sakin haldeyken, yoksa kızıl rengi temel sanırız)
+        if (moodCheck === 0) {
+          moodFlameSeen = brazierFireUniforms.length;
+          moodFlameBase = brazierFireUniforms
+            .filter((u) => u.uBaseColor)
+            .map((u) => ({ u, base: u.uBaseColor.value.clone(), mid: u.uMidColor.value.clone(), tip: u.uTipColor.value.clone() }));
+          moodLastCheck = -1;
+        }
+      }
+      // Değişmeyen karede renk hesaplarını atla
+      if (moodCheck === moodLastCheck && moodEnd === moodLastEnd) return;
+      moodLastCheck = moodCheck;
+      moodLastEnd = moodEnd;
+      const redMix = moodCheck * 0.6;
+      for (let i = 0; i < brazierLights.length; i++) {
+        brazierLights[i].color.copy(moodLightBase[i]).lerp(moodRed, redMix);
+      }
+      for (let i = 0; i < brazierGlowSprites.length; i++) {
+        moodTmp.copy(moodSpriteBase[i]).lerp(moodRed, redMix);
+        brazierGlowSprites[i].material.color.copy(moodTmp);
+      }
+      for (const f of moodFlameBase) {
+        f.u.uBaseColor.value.copy(f.base).lerp(moodFlameRed.base, redMix * 0.8);
+        f.u.uMidColor.value.copy(f.mid).lerp(moodFlameRed.mid, redMix * 0.8);
+        f.u.uTipColor.value.copy(f.tip).lerp(moodFlameRed.tip, redMix * 0.8);
+      }
+      if (scene.fog) scene.fog.density = MOOD_FOG_BASE * (1 + 1.4 * moodEnd);
+      renderer.toneMappingExposure = MOOD_EXPOSURE_BASE * (1 - 0.18 * moodEnd);
+    }
+    window.__cathedralMateMood = () => ({ check: moodCheck, end: moodEnd, fog: scene.fog ? scene.fog.density : 0, quality: graphicsQuality, anim: animSpeedMode });
+
+    // =========================================================================
     // Main Animation Loop
     // =========================================================================
     let elapsedTotal = 0;
@@ -5399,8 +5521,11 @@ export function initWizardChess() {
       }
       const prevCamPos = camera.position.clone();
 
+      const moveDt = animSpeedMode === 'fast' && (isAnimatingMove || activeMoveTweens.length > 0) ? dt * FAST_ANIM_SCALE : dt;
       for (const mixer of activeMixers) {
-        mixer.update(dt);
+        // Boştaki (Idle) taşlar normal hızda nefes alır; yürüyen/saldıran taş hamleyle aynı hızda oynar
+        const p = mixer.__piece;
+        mixer.update(moveDt !== dt && p && p.currentIsIdle === false ? moveDt : dt);
       }
 
       // Feature 3c: Advance pre-move piece selection & valid-squares highlight beat before executing scripted move
@@ -5419,8 +5544,19 @@ export function initWizardChess() {
       }
 
       for (let i = activeMoveTweens.length - 1; i >= 0; i--) {
-        const done = activeMoveTweens[i](dt);
+        const done = activeMoveTweens[i](moveDt);
         if (done) activeMoveTweens.splice(i, 1);
+      }
+      if (animSpeedMode === 'instant' && activeMoveTweens.length > 0) {
+        // Anlık mod: kalan animasyonu sabit küçük adımlarla bu karede bitir (tween'ler küçük dt bekler)
+        let guard = 0;
+        while (activeMoveTweens.length > 0 && guard < 240) {
+          guard++;
+          for (let i = activeMoveTweens.length - 1; i >= 0; i--) {
+            const done = activeMoveTweens[i](0.05);
+            if (done) activeMoveTweens.splice(i, 1);
+          }
+        }
       }
 
       // Feature 4: Video-game style WASD + R/F camera translation AND Arrow-key camera rotation
@@ -5600,12 +5736,15 @@ export function initWizardChess() {
           Math.sin(elapsedTotal * 5.2 + seed) * 0.045 +
           Math.cos(elapsedTotal * 8.4 + seed * 1.3) * 0.025;
       }
+      updateCathedralMood(dt);
       for (let i = 0; i < brazierLights.length; i++) {
         const baseInt = brazierLights[i].userData.baseIntensity || 3.2;
         brazierLights[i].intensity =
-          baseInt +
-          Math.sin(elapsedTotal * 5.6 + i * 1.7) * 0.28 +
-          Math.cos(elapsedTotal * 9.1 + i) * 0.16;
+          (baseInt +
+            Math.sin(elapsedTotal * 5.6 + i * 1.7) * 0.28 +
+            Math.cos(elapsedTotal * 9.1 + i) * 0.16) *
+          (1 + 0.25 * moodCheck) *
+          (1 - 0.3 * moodEnd);
       }
 
       if (isAnimatingMove || activeMoveTweens.length > 0 || shatterDebris.length > 0 || checkmateState.active) {
@@ -5618,7 +5757,7 @@ export function initWizardChess() {
     }
 
     let manualStepMode = false;
-    window.wizardChess.setManualStepMode = (v) => {
+    window.cathedralMate.setManualStepMode = (v) => {
       manualStepMode = Boolean(v);
     };
 
@@ -5638,7 +5777,7 @@ export function initWizardChess() {
     });
 
 
-    // Startup sequence (Standalone Single-Player AI Studio Applet)
+    // Açılış: varlıkları yükle, tahtayı kur, menü kamerasına geç
     (async () => {
       await loadAllAssets();
       const params = new URLSearchParams(window.location.search);
@@ -5649,7 +5788,7 @@ export function initWizardChess() {
       resetChessBoard(true, true);
       setMenuCamera('menu');
       if (navigator.webdriver) {
-        window.wizardChess.stepBy(0.9, 15);
+        window.cathedralMate.stepBy(0.9, 15);
       } else {
         animate();
       }

@@ -1,5 +1,5 @@
 // =============================================================================
-// Wizard Chess – Yerel satranç motoru (API anahtarı / internet gerektirmez)
+// Cathedral Mate – Yerel satranç motoru (API anahtarı / internet gerektirmez)
 // 0x88 tahta, alfa-beta (PVS), iteratif derinleştirme, sessizlik araması,
 // transpozisyon tablosu, null-move ve geç hamle azaltma (LMR).
 // Kurallar oyunun 3D motoruyla aynıdır: rok var, piyon otomatik vezir olur,

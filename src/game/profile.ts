@@ -10,6 +10,12 @@ export type Settings = {
   clock: string;
   /** Maç sırasında canlı değerlendirme çubuğu */
   evalBar: boolean;
+  /** Hamle animasyonu: 'cinematic' | 'fast' | 'instant' */
+  animSpeed: 'cinematic' | 'fast' | 'instant';
+  /** Grafik kalitesi: 'high' | 'medium' | 'low' */
+  gfx: 'high' | 'medium' | 'low';
+  /** Tepkisel katedral: şahta kızıl meşaleler, oyun sonunda sis */
+  atmosphere: boolean;
 };
 
 export type Profile = {
@@ -30,15 +36,21 @@ export type Profile = {
   settings: Settings;
   /** Hikâye modu: diyar id → kazanılan düello sayısı */
   story: Record<string, number>;
+  /** Başarımlar: id → açıldığı zaman (ms) */
+  achievements: Record<string, number>;
+  /** Başarımlar için sayaçlar */
+  feats: { mates: number };
+  /** Profilde sergilenen rozetler (başarım id'leri, en fazla 3) */
+  showcase: string[];
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
 
-const GUEST_KEY = 'wizard_chess_profile_v1';
+const GUEST_KEY = 'cathedral_mate_profile_v1';
 
 /** Misafir profili ve her hesap için ayrı yerel kayıt anahtarı */
 export function profileKey(uid?: string | null) {
-  return uid ? `wizard_chess_profile_u_${uid}` : GUEST_KEY;
+  return uid ? `cathedral_mate_profile_u_${uid}` : GUEST_KEY;
 }
 
 export function defaultProfile(): Profile {
@@ -57,8 +69,21 @@ export function defaultProfile(): Profile {
     ownedBoards: ['klasik'],
     equippedPieces: 'klasik',
     equippedBoards: 'klasik',
-    settings: { sound: true, cinematic: true, volume: 0.7, coords: true, clock: 'none', evalBar: false },
+    settings: {
+      sound: true,
+      cinematic: true,
+      volume: 0.7,
+      coords: true,
+      clock: 'none',
+      evalBar: false,
+      animSpeed: 'cinematic',
+      gfx: 'high',
+      atmosphere: true
+    },
     story: {},
+    achievements: {},
+    feats: { mates: 0 },
+    showcase: [],
     updatedAt: 0
   };
 }
@@ -67,10 +92,20 @@ export function defaultProfile(): Profile {
 export function normalizeProfile(parsed: Partial<Profile> | null | undefined): Profile {
   const base = defaultProfile();
   if (!parsed || typeof parsed !== 'object') return base;
+  const ps: Partial<Settings> = parsed.settings || {};
+  const settings: Settings = { ...base.settings, ...ps };
+  // Eski profiller: animasyon hızı yoksa sinematik ayarından türet
+  if (!ps.animSpeed) settings.animSpeed = ps.cinematic === false ? 'fast' : 'cinematic';
+  if (!['cinematic', 'fast', 'instant'].includes(settings.animSpeed)) settings.animSpeed = 'cinematic';
+  if (!['high', 'medium', 'low'].includes(settings.gfx)) settings.gfx = 'high';
+  settings.cinematic = settings.animSpeed === 'cinematic';
   return {
     ...base,
     ...parsed,
-    settings: { ...base.settings, ...(parsed.settings || {}) },
+    settings,
+    achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
+    feats: { mates: Number(parsed.feats?.mates) || 0 },
+    showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
     ownedPieces: Array.isArray(parsed.ownedPieces) && parsed.ownedPieces.length ? parsed.ownedPieces : base.ownedPieces,

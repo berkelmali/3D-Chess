@@ -148,7 +148,7 @@ export function installPiecePattern(mat) {
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nif (patMetal >= 0.0) metalnessFactor = patMetal;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += patEmis;');
   };
-  mat.customProgramCacheKey = () => 'wc-piece-pattern-v1';
+  mat.customProgramCacheKey = () => 'cm-piece-pattern-v1';
   mat.needsUpdate = true;
 }
 
@@ -884,10 +884,12 @@ function makeFrameMaterial(theme) {
   const g = L.col.g;
   L.hasMetal = true;
   if (theme === 'egypt') {
-    // boncuklu firavun yakası: altın / lacivert / turkuaz / akik blokları
-    const cols = ['#e2b23c', '#1d3f9a', '#e2b23c', '#2fb3a6', '#e2b23c', '#b2361e'];
-    const bw = W / 24;
-    for (let i = 0; i < 24; i++) {
+    // boncuklu firavun yakası: doku 8 kareyi kaplar, her kareye 5 boncuk düşer.
+    // Ortadaki akik boncuk karenin tam ortasına gelir, koordinat rakamı onun üstünde durur.
+    const cols = ['#1d3f9a', '#e2b23c', '#b2361e', '#e2b23c', '#2fb3a6'];
+    const n = 40;
+    const bw = W / n;
+    for (let i = 0; i < n; i++) {
       const c = cols[i % cols.length];
       const isGold = c === '#e2b23c';
       g.fillStyle = c;
@@ -962,13 +964,16 @@ function makeFrameMaterial(theme) {
     t.wrapS = THREE.RepeatWrapping;
     t.repeat.set(2, 1);
   }
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map,
     metalnessMap: met,
     metalness: 1,
     roughness: theme === 'japan' ? 0.2 : 0.4
   });
+  // Desenin bir tekrarı kaç kare boyu: motor dokuyu buna göre kareye hizalar
+  mat.userData.periodSquares = theme === 'egypt' ? 8 : 4;
+  return mat;
 }
 
 /** Mağaza kartı için küçük tahta önizlemesi (2x2 kare) */

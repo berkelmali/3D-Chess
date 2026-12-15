@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { initWizardChess } from './wizardChessEngine.js';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { initCathedralMate } from './cathedralMateEngine.js';
 import {
   BOTS,
   BOARD_SKINS,
@@ -24,8 +24,11 @@ import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLoca
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
+import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { AchievementBadge } from './Badge';
+import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -52,7 +55,7 @@ function buildPgn(sans: string[], o: { white: string; black: string; winner: 'w'
   const esc = (v: string) => v.replace(/["\\]/g, '');
   const head = [
     `[Event "${esc(o.event)}"]`,
-    `[Site "Wizard Chess 3D"]`,
+    `[Site "3D Chess: Cathedral Mate"]`,
     `[Date "${date}"]`,
     `[White "${esc(o.white)}"]`,
     `[Black "${esc(o.black)}"]`,
@@ -110,6 +113,8 @@ type GameResult = {
   storyNote?: string;
   firstWin: boolean;
   assisted: boolean;
+  /** Bu maçta açılan başarımlar */
+  achievements?: Achievement[];
 };
 
 type OnlineModule = typeof import('./game/online');
@@ -118,7 +123,7 @@ type OnlineSession = { code: string; uid: string; color: 'w' | 'b'; unsubs: (() 
 const ONLINE_WIN_REWARD = 60;
 const ONLINE_DRAW_REWARD = 25;
 
-type WizardApi = {
+type CathedralMateApi = {
   applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string) => boolean;
   resolvePromotion?: (type: string | null) => boolean;
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
@@ -140,10 +145,18 @@ type WizardApi = {
   requestHint?: () => Promise<unknown>;
   applySkin?: (o: { pieces?: unknown; board?: unknown }) => void;
   setCinematicCaptures?: (v: boolean) => void;
+  setAnimSpeed?: (mode: string) => void;
+  setGraphicsQuality?: (q: string) => void;
+  setAtmosphere?: (v: boolean) => void;
 };
 
-function api(): WizardApi {
-  return ((window as unknown as { wizardChess?: WizardApi }).wizardChess || {}) as WizardApi;
+/** Şah matta sonuç penceresi, şahın devrilme sahnesi bitince açılır; hızlı modlarda daha erken */
+function mateDelay(mode: string) {
+  return mode === 'instant' ? 1200 : mode === 'fast' ? 2600 : 5200;
+}
+
+function api(): CathedralMateApi {
+  return ((window as unknown as { cathedralMate?: CathedralMateApi }).cathedralMate || {}) as CathedralMateApi;
 }
 
 const SAN_FIGURINE: Record<string, string> = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
@@ -208,6 +221,11 @@ export default function App() {
   const evalRunnerRef = useRef<ReturnType<typeof createRunner> | null>(null);
   const evalSeqRef = useRef(0);
   const assistRef = useRef(false);
+  // Başarımlar için: oyuncu bu maçta vezirini kaybetti mi
+  const lostQueenRef = useRef(false);
+  // Zafer kartı
+  const [cardOpen, setCardOpen] = useState(false);
+  const cardCanvasRef = useRef<HTMLCanvasElement>(null);
   const gameIdRef = useRef(0);
   const resultHandledRef = useRef(-1);
   const botRef = useRef(bot);
@@ -252,7 +270,7 @@ export default function App() {
         saveProfile(p, key);
         setProfile(p);
         profileRef.current = p;
-        window.dispatchEvent(new CustomEvent('wc:profile-swapped'));
+        window.dispatchEvent(new CustomEvent('cm:profile-swapped'));
       } else {
         await mod.saveCloudProfile(acc.uid, profileRef.current);
       }
@@ -405,8 +423,8 @@ export default function App() {
   // Bulut profili gelince skinleri uygula
   useEffect(() => {
     const on = () => applyEquipped(profileRef.current);
-    window.addEventListener('wc:profile-swapped', on);
-    return () => window.removeEventListener('wc:profile-swapped', on);
+    window.addEventListener('cm:profile-swapped', on);
+    return () => window.removeEventListener('cm:profile-swapped', on);
   }, [applyEquipped]);
 
   // Kapanırken bekleyen kaydı gönder
@@ -421,7 +439,7 @@ export default function App() {
   // Motor ve oturum hazır olunca: hesap ya da hatırlanan misafir → menü, değilse giriş ekranı
   useEffect(() => {
     if (!engineReady || !authKnown || screenRef.current !== 'loading') return;
-    if (accountRef.current || localStorage.getItem('wc_guest_mode') === '1') setScreen('menu');
+    if (accountRef.current || localStorage.getItem('cm_guest_mode') === '1') setScreen('menu');
     else {
       setAuthBack(false);
       setScreen('auth');
@@ -432,15 +450,17 @@ export default function App() {
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
-    initWizardChess();
+    initCathedralMate();
   }, []);
 
   // Ayarlar
   useEffect(() => {
     setSoundEnabled(profile.settings.sound);
     setVolume(profile.settings.volume);
-    api().setCinematicCaptures?.(profile.settings.cinematic);
-  }, [profile.settings]);
+    api().setAnimSpeed?.(profile.settings.animSpeed);
+    api().setGraphicsQuality?.(profile.settings.gfx);
+    api().setAtmosphere?.(profile.settings.atmosphere !== false);
+  }, [profile.settings, engineReady]);
 
   // Motor olayları
   useEffect(() => {
@@ -458,6 +478,17 @@ export default function App() {
       });
       const co = clockOnRef.current;
       if (co && co.inc > 0 && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
+      if (botRef.current.id !== 'hotseat') {
+        if (d.color !== playerColorRef.current && d.capturedType === 'queen') lostQueenRef.current = true;
+        if (d.color === playerColorRef.current) {
+          const fresh = newOnes(profileRef.current, moveAchievements(d));
+          if (fresh.length) {
+            updateProfile((prev) => grant(prev, fresh));
+            showToast(`Başarım açıldı: ${fresh.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${fresh.reduce((n, a) => n + a.reward, 0)} altın)`);
+            play('coin');
+          }
+        }
+      }
       const sess = onlineRef.current;
       if (sess && onlineModRef.current && d.color === sess.color) {
         onlineModRef.current
@@ -515,7 +546,7 @@ export default function App() {
             setShowResult(true);
             play(d.result === 'draw' ? 'draw' : 'win');
           },
-          d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900
+          d.reason === 'checkmate' ? mateDelay(profileRef.current.settings.animSpeed) : d.reason === 'resign' ? 200 : 900
         );
         return;
       }
@@ -560,8 +591,35 @@ export default function App() {
           else storyNote = realm.outro;
         } else storyNote = `${b.name} bu sefer kazandı. Tekrar dene, büyücü.`;
       }
-      updateProfile((prev) => ({
+      // Başarımlar: bu maçın sonucu işlenmiş profile göre
+      const mateWin = outcome === 'win' && d.reason === 'checkmate';
+      const projected = {
+        ...p,
+        rating: newRating,
+        games: p.games + 1,
+        story: storyProgress ? { ...(p.story || {}), [storyProgress[0]]: storyProgress[1] } : p.story || {},
+        feats: { mates: (p.feats?.mates || 0) + (mateWin ? 1 : 0) },
+        bots: { ...p.bots, [b.id]: { ...prevBot, wins: prevBot.wins + (outcome === 'win' ? 1 : 0) } }
+      };
+      // İpucu/geri al kullanılan maçta beceri başarımları verilmez; online'da erken teslim/terk edilen maç
+      // (6 yarım hamleden kısa, mat değil) zafer başarımı saymaz (altın kuralıyla aynı)
+      const shortOnline = online && outcome === 'win' && d.ply < 6 && d.reason !== 'checkmate';
+      const skillIds = new Set(['quick-mate', 'queen-safe', 'clock-win']);
+      const earned = newOnes(
+        p,
+        gameAchievements(projected, {
+          outcome,
+          reason: d.reason,
+          botId: b.id,
+          ply: d.ply,
+          clock: Boolean(clockOnRef.current),
+          lostQueen: lostQueenRef.current
+        }).filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
+      );
+      const achGold = earned.reduce((n, a) => n + a.reward, 0);
+      updateProfile((prev) => grant({
         ...prev,
+        feats: { mates: (prev.feats?.mates || 0) + (mateWin ? 1 : 0) },
         gold: prev.gold + gold + storyBonus,
         story: storyProgress ? { ...(prev.story || {}), [storyProgress[0]]: storyProgress[1] } : prev.story || {},
         ownedPieces: storyUnlock && !prev.ownedPieces.includes(storyUnlock.pieces) ? [...prev.ownedPieces, storyUnlock.pieces] : prev.ownedPieces,
@@ -580,10 +638,21 @@ export default function App() {
             draws: prevBot.draws + (outcome === 'draw' ? 1 : 0)
           }
         }
-      }));
+      }, earned));
       setOppOffline(null);
-      setResult({ outcome, winner: d.result, reason: d.reason, gold: gold + storyBonus, storyNote, ratingDelta: newRating - p.rating, newRating, firstWin: firstWin && !online, assisted });
-      const delay = d.reason === 'checkmate' ? 5200 : d.reason === 'resign' ? 200 : 900;
+      setResult({
+        outcome,
+        winner: d.result,
+        reason: d.reason,
+        gold: gold + storyBonus + achGold,
+        storyNote,
+        ratingDelta: newRating - p.rating,
+        newRating,
+        firstWin: firstWin && !online,
+        assisted,
+        achievements: earned
+      });
+      const delay = d.reason === 'checkmate' ? mateDelay(profileRef.current.settings.animSpeed) : d.reason === 'resign' ? 200 : 900;
       const gid = gameIdRef.current;
       window.setTimeout(() => {
         if (gameIdRef.current !== gid) return;
@@ -592,29 +661,29 @@ export default function App() {
         if (gold > 0) window.setTimeout(() => play('coin'), 700);
       }, delay);
     };
-    window.addEventListener('wc:ready', onReady);
-    window.addEventListener('wc:move', onMove);
-    window.addEventListener('wc:undo', onUndo);
-    window.addEventListener('wc:thinking', onThinking);
-    window.addEventListener('wc:check', onCheck);
-    window.addEventListener('wc:gameover', onGameOver);
+    window.addEventListener('cm:ready', onReady);
+    window.addEventListener('cm:move', onMove);
+    window.addEventListener('cm:undo', onUndo);
+    window.addEventListener('cm:thinking', onThinking);
+    window.addEventListener('cm:check', onCheck);
+    window.addEventListener('cm:gameover', onGameOver);
     const onPromo = (e: Event) => {
       const d = (e as CustomEvent).detail;
       if (screenRef.current !== 'game') return;
       setPromo({ color: d.color === 'b' ? 'b' : 'w' });
       play('click');
     };
-    window.addEventListener('wc:promotion-request', onPromo);
+    window.addEventListener('cm:promotion-request', onPromo);
     return () => {
-      window.removeEventListener('wc:promotion-request', onPromo);
-      window.removeEventListener('wc:ready', onReady);
-      window.removeEventListener('wc:move', onMove);
-      window.removeEventListener('wc:undo', onUndo);
-      window.removeEventListener('wc:thinking', onThinking);
-      window.removeEventListener('wc:check', onCheck);
-      window.removeEventListener('wc:gameover', onGameOver);
+      window.removeEventListener('cm:promotion-request', onPromo);
+      window.removeEventListener('cm:ready', onReady);
+      window.removeEventListener('cm:move', onMove);
+      window.removeEventListener('cm:undo', onUndo);
+      window.removeEventListener('cm:thinking', onThinking);
+      window.removeEventListener('cm:check', onCheck);
+      window.removeEventListener('cm:gameover', onGameOver);
     };
-  }, [applyEquipped, updateProfile]);
+  }, [applyEquipped, updateProfile, showToast]);
 
   // Altın sayacı animasyonu
   useEffect(() => {
@@ -817,6 +886,8 @@ export default function App() {
     setBot(b);
     setPlayerColor(color);
     setMoves([]);
+    lostQueenRef.current = false;
+    setCardOpen(false);
     setCheck(null);
     setResult(null);
     setShowResult(false);
@@ -830,7 +901,7 @@ export default function App() {
     screenRef.current = 'game';
     botRef.current = b;
     playerColorRef.current = color;
-    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.cinematic, online, hotseat });
+    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat });
     play('start');
   };
 
@@ -1001,7 +1072,7 @@ export default function App() {
 
   const playAsGuest = () => {
     play('click');
-    localStorage.setItem('wc_guest_mode', '1');
+    localStorage.setItem('cm_guest_mode', '1');
     if (accountRef.current) activateGuest();
     setScreen('menu');
   };
@@ -1019,7 +1090,7 @@ export default function App() {
     cleanupOnline();
     await mod.logout();
     activateGuest();
-    localStorage.removeItem('wc_guest_mode');
+    localStorage.removeItem('cm_guest_mode');
     setAuthBack(false);
     setScreen('auth');
     showToast('Çıkış yapıldı');
@@ -1101,6 +1172,18 @@ export default function App() {
     });
   };
 
+  // Rozet vitrini
+  const showcase = cleanShowcase(profile);
+  const toggleShowcase = (id: string) => {
+    updateProfile((prev) => {
+      const cur = cleanShowcase(prev);
+      if (cur.includes(id)) return { ...prev, showcase: cur.filter((x) => x !== id) };
+      if (cur.length >= SHOWCASE_MAX || !prev.achievements?.[id]) return prev;
+      return { ...prev, showcase: [...cur, id] };
+    });
+    play('click');
+  };
+
   const setSetting = <K extends keyof Profile['settings']>(k: K, v: Profile['settings'][K]) => {
     updateProfile((prev) => ({ ...prev, settings: { ...prev.settings, [k]: v } }));
   };
@@ -1158,8 +1241,8 @@ export default function App() {
   return (
     <div className={`app-root screen-${screen}`}>
       <div id="loading-overlay">
-        <div className="loader-title">Wizard Chess</div>
-        <div className="loader-sub">Katedral Sürümü</div>
+        <div className="loader-title">Cathedral Mate</div>
+        <div className="loader-sub">3D Satranç: Katedralde Mat</div>
         <div className="loader-seal">
           <BerkSeal size={84} spin />
           <span>
@@ -1250,8 +1333,8 @@ export default function App() {
           <div className="menu-panel">
             <div className="menu-logo">
               <div className="menu-logo-crown">♔</div>
-              <div className="menu-logo-title">Wizard Chess</div>
-              <div className="menu-logo-sub">Katedral Sürümü</div>
+              <div className="menu-logo-title">Cathedral Mate</div>
+              <div className="menu-logo-sub">3D Satranç · Katedralde Mat</div>
               <div className="signature">— {AUTHOR} —</div>
             </div>
             {update && (
@@ -1269,6 +1352,18 @@ export default function App() {
                 <div className="menu-profile-meta">
                   {profile.rating} puan • {profile.wins}G {profile.draws}B {profile.losses}M
                 </div>
+                {showcase.length > 0 && (
+                  <div className="menu-badges" id="menu-badges">
+                    {showcase.map((id) => {
+                      const a = ACHIEVEMENTS.find((x) => x.id === id)!;
+                      return (
+                        <span key={id} title={a.name}>
+                          <AchievementBadge a={a} size={26} />
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
             <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
@@ -1285,7 +1380,7 @@ export default function App() {
             </button>
             <button className="menu-btn" id="btn-menu-profile" onClick={() => openScreen('profile')}>
               <span className="menu-btn-icon">♛</span> Profil
-              <span className="menu-btn-sub">İstatistikler</span>
+              <span className="menu-btn-sub">İstatistikler ve başarımlar</span>
             </button>
             <button className="menu-btn" id="btn-menu-multiplayer" onClick={() => openScreen('multiplayer')}>
               <span className="menu-btn-icon">⚇</span> Çok Oyunculu
@@ -1335,16 +1430,17 @@ export default function App() {
           </div>
           <div className="card about-card">
             <BerkSeal size={150} spin />
-            <h2>Wizard Chess 3D</h2>
-            <div className="about-sub">Katedral Sürümü • v{APP_VERSION}</div>
+            <h2>3D Chess: Cathedral Mate</h2>
+            <div className="about-sub">3D Satranç: Katedralde Mat • v{APP_VERSION}</div>
             <div className="about-author">
               Tasarım, geliştirme ve yapımcı
               <b>{AUTHOR}</b>
             </div>
             <p>
-              Bu oyun, Google AI Studio'da başlayan Wizard Chess 3D prototipinin {AUTHOR} tarafından
-              geliştirilip genişletilmiş sürümüdür. Eklenenler: masaüstü uygulama, ana menü, 6 kademeli satranç motoru, altın ve Elo sistemi, mağaza ve
-              tematik skinler, hesap sistemi ve online çok oyunculu.
+              {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
+              meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
+              tematik skinler, başarımlar, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              olmadan çalışır.
             </p>
             <div className="about-grid">
               <div>
@@ -1660,6 +1756,31 @@ export default function App() {
               />
             </label>
             )}
+            <div className="showcase" id="showcase">
+              <div className="showcase-head">
+                <b>Rozet vitrini</b>
+                <small>
+                  {showcase.length}/{SHOWCASE_MAX} · Aşağıdaki başarımlardan "Sergile" ile seç
+                </small>
+              </div>
+              <div className="showcase-slots">
+                {Array.from({ length: SHOWCASE_MAX }, (_, k) => {
+                  const a = ACHIEVEMENTS.find((x) => x.id === showcase[k]);
+                  return a ? (
+                    <button key={k} className="showcase-slot filled" title={`${a.name} (vitrinden kaldırmak için tıkla)`} onClick={() => toggleShowcase(a.id)}>
+                      <AchievementBadge a={a} size={72} />
+                      <span>{a.name}</span>
+                      <small className={`ach-tier tier-${a.tier}`}>{TIER_INFO[a.tier].label}</small>
+                    </button>
+                  ) : (
+                    <div key={k} className="showcase-slot empty">
+                      <span className="slot-ring" />
+                      <small>Boş</small>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             <div className="stat-grid">
               <div className="stat">
                 <b>{profile.rating}</b>
@@ -1713,6 +1834,45 @@ export default function App() {
                 })}
               </tbody>
             </table>
+            <h3>
+              Başarımlar{' '}
+              <small className="ach-count">
+                {ACHIEVEMENTS.filter((a) => profile.achievements?.[a.id]).length}/{ACHIEVEMENTS.length}
+              </small>
+            </h3>
+            <div className="ach-grid" id="ach-grid">
+              {ACHIEVEMENTS.map((a) => {
+                const at = profile.achievements?.[a.id];
+                const shown = showcase.includes(a.id);
+                return (
+                  <div
+                    key={a.id}
+                    className={`ach-card ${at ? 'done' : 'locked'} ${shown ? 'shown' : ''}`}
+                    data-ach={a.id}
+                    title={at ? `Açıldı: ${new Date(at).toLocaleDateString('tr-TR')}` : 'Henüz açılmadı'}
+                  >
+                    <AchievementBadge a={a} size={52} locked={!at} />
+                    <span className="ach-text">
+                      <b>{a.name}</b>
+                      <small>{a.desc}</small>
+                      <em className={`ach-tier tier-${a.tier}`}>
+                        {TIER_INFO[a.tier].label} rozet · +{a.reward} altın
+                      </em>
+                    </span>
+                    {at && (
+                      <button
+                        className={`small-btn ach-show ${shown ? 'on' : ''}`}
+                        disabled={!shown && showcase.length >= SHOWCASE_MAX}
+                        title={!shown && showcase.length >= SHOWCASE_MAX ? `En fazla ${SHOWCASE_MAX} rozet sergilenebilir` : ''}
+                        onClick={() => toggleShowcase(a.id)}
+                      >
+                        {shown ? 'Kaldır' : 'Sergile'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1743,15 +1903,61 @@ export default function App() {
                 onMouseUp={() => play('move')}
               />
             </label>
+            <div className="toggle-row">
+              <span>
+                Animasyon hızı
+                <small>Sinematik: taş almalar düello sahnesiyle. Hızlı: sahnesiz, iki kat hızlı. Anlık: taşlar hemen yerine geçer.</small>
+              </span>
+              <div className="seg" id="set-anim">
+                {(
+                  [
+                    ['cinematic', 'Sinematik'],
+                    ['fast', 'Hızlı'],
+                    ['instant', 'Anlık']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    id={`set-anim-${id}`}
+                    className={profile.settings.animSpeed === id ? 'active' : ''}
+                    onClick={() =>
+                      updateProfile((prev) => ({ ...prev, settings: { ...prev.settings, animSpeed: id, cinematic: id === 'cinematic' } }))
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="toggle-row">
+              <span>
+                Grafik kalitesi
+                <small>Oyun yavaşsa Orta ya da Düşük seç. Düşük gölgeleri kapatır ve çözünürlüğü azaltır.</small>
+              </span>
+              <div className="seg" id="set-gfx">
+                {(
+                  [
+                    ['high', 'Yüksek'],
+                    ['medium', 'Orta'],
+                    ['low', 'Düşük']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-gfx-${id}`} className={profile.settings.gfx === id ? 'active' : ''} onClick={() => setSetting('gfx', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="toggle-row">
               <span>
-                Sinematik taş alma animasyonları
-                <small>Kapalıyken taş alma hamleleri hızlı oynanır</small>
+                Tepkisel katedral
+                <small>Şah çekilince meşaleler kızıla döner, maç bitince ışık kısılır ve sis koyulaşır</small>
               </span>
               <input
                 type="checkbox"
-                checked={profile.settings.cinematic}
-                onChange={(e) => setSetting('cinematic', e.target.checked)}
+                id="set-atmosphere"
+                checked={profile.settings.atmosphere !== false}
+                onChange={(e) => setSetting('atmosphere', e.target.checked)}
               />
             </label>
             <label className="toggle-row">
@@ -2083,11 +2289,12 @@ export default function App() {
             ))}
           </div>
 
-          <div className="action-row">
-            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline}>
+          {/* Online maçta ipucu ve geri al yok: düğmeler gizlenir (DOM'da kalır, motor ipucu dinleyicisi bu düğmeye bağlı) */}
+          <div className={`action-row ${isOnline ? 'online' : ''}`}>
+            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline} hidden={isOnline}>
               <span>💡</span>İpucu
             </button>
-            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline}>
+            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline} hidden={isOnline}>
               <span>↶</span>Geri Al
             </button>
             <button
@@ -2248,8 +2455,27 @@ export default function App() {
                 </div>
               )}
               {result.firstWin && <div className="result-note">İlk galibiyet bonusu: ödül ×2!</div>}
+              {result.achievements && result.achievements.length > 0 && (
+                <div className="result-ach" id="result-ach">
+                  {result.achievements.map((a) => (
+                    <div key={a.id} className="ach-pill" title={a.desc}>
+                      <AchievementBadge a={a} size={40} />
+                      <span>
+                        <b>Başarım: {a.name}</b>
+                        <small>+{a.reward} altın</small>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
+              )}
+              {!isHotseat && result.outcome === 'win' && (
+                <button className="analyze-btn card-btn" id="btn-victory-card" onClick={() => setCardOpen(true)}>
+                  <span>🏆</span> Zafer Kartı
+                  <small>Berk Elmalı mühürlü kartı kaydet ya da panoya kopyala</small>
+                </button>
               )}
               {moves.length >= 2 && (
                 <button className="analyze-btn" id="btn-analyze" onClick={runAnalysis}>
@@ -2373,6 +2599,63 @@ export default function App() {
                   }}
                 >
                   Vazgeç
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Zafer kartı */}
+        {cardOpen && result && (
+          <div className="modal-backdrop" onClick={() => setCardOpen(false)}>
+            <div className="modal card-modal" id="card-modal" onClick={(e) => e.stopPropagation()}>
+              <h2>Zafer Kartı</h2>
+              <VictoryCanvas
+                canvasRef={cardCanvasRef}
+                info={{
+                  playerName: profile.name,
+                  opponent: bot.name,
+                  opponentElo: isOnline ? undefined : bot.elo,
+                  opponentAvatar: bot.avatar,
+                  reason: REASON_TEXT[result.reason] || result.reason,
+                  moves: Math.ceil(moves.length / 2),
+                  rating: result.newRating,
+                  ratingDelta: result.ratingDelta,
+                  note: storyCtx ? `Hikâye modu · ${STORY[storyCtx.realm].name}` : bot.quote,
+                  badges: showcase.map((id) => {
+                    const a = ACHIEVEMENTS.find((x) => x.id === id)!;
+                    return { icon: a.icon, ring: TIER_INFO[a.tier].ring };
+                  })
+                }}
+              />
+              <div className="modal-actions">
+                <button
+                  className="modal-btn primary"
+                  id="btn-card-save"
+                  onClick={async () => {
+                    const c = cardCanvasRef.current;
+                    if (!c) return;
+                    const d = new Date();
+                    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+                    const ok = await saveCard(c, `CathedralMate-zafer-${stamp}.png`);
+                    showToast(ok ? 'Zafer kartı kaydediliyor' : 'Kart kaydedilemedi');
+                  }}
+                >
+                  Kaydet (PNG)
+                </button>
+                <button
+                  className="modal-btn"
+                  id="btn-card-copy"
+                  onClick={async () => {
+                    const c = cardCanvasRef.current;
+                    const ok = c ? await copyCard(c) : false;
+                    showToast(ok ? 'Kart panoya kopyalandı. Sohbete yapıştırabilirsin.' : 'Kart panoya kopyalanamadı, Kaydet ile dene');
+                  }}
+                >
+                  Panoya Kopyala
+                </button>
+                <button className="modal-btn ghost" onClick={() => setCardOpen(false)}>
+                  Kapat
                 </button>
               </div>
             </div>
@@ -2520,4 +2803,14 @@ function AnalysisView({ data, whiteName, blackName }: { data: Analysis; whiteNam
       </div>
     </div>
   );
+}
+
+/** Zafer kartını canvas'a çizer (bilgi değişince yeniden çizer) */
+function VictoryCanvas({ info, canvasRef }: { info: Parameters<typeof drawVictoryCard>[1]; canvasRef: RefObject<HTMLCanvasElement | null> }) {
+  const key = JSON.stringify(info);
+  useEffect(() => {
+    if (canvasRef.current) drawVictoryCard(canvasRef.current, info);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return <canvas ref={canvasRef} className="victory-canvas" width={1200} height={630} />;
 }

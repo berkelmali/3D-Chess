@@ -1,10 +1,29 @@
-// Wizard Chess 3D - Electron masaüstü başlatıcısı
+// 3D Chess: Cathedral Mate - Electron masaüstü başlatıcısı
 // Oyunu internet ve API anahtarı olmadan, paketin içindeki dosyalardan çalıştırır.
 const { app, BrowserWindow, protocol, net, Menu, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
+
+// Oyunun önceki adıyla oluşan veri klasörü. Yeni klasör henüz yoksa profil, giriş ve
+// ayarlar bir kereliğine buradan kopyalanır; eski klasöre dokunulmaz, var olan dosyaların üzerine yazılmaz.
+const LEGACY_DATA_DIR_NAME = 'Wizard Chess 3D';
+function migrateLegacyUserData() {
+  if (app.commandLine.hasSwitch('user-data-dir')) return;
+  try {
+    const target = app.getPath('userData');
+    const legacy = path.join(app.getPath('appData'), LEGACY_DATA_DIR_NAME);
+    if (target === legacy || !fs.existsSync(path.join(legacy, 'Local Storage'))) return;
+    // Electron yeni klasörü erken oluşturabilir; bu yüzden klasöre değil, içinde kayıt olup olmadığına bakılır.
+    if (fs.existsSync(path.join(target, 'Local Storage'))) return;
+    fs.cpSync(legacy, target, { recursive: true, force: false, errorOnExist: false });
+  } catch (err) {
+    console.error('Eski veri klasörü taşınamadı:', err);
+  }
+}
+migrateLegacyUserData();
 
 // Eski / listede engellenmiş ekran kartlarında da 3D çalışsın; GPU yoksa yazılımsal çizime düşsün
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
@@ -22,7 +41,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#0b0a09',
-    title: 'Wizard Chess 3D — Berk Elmalı',
+    title: '3D Chess: Cathedral Mate — Berk Elmalı',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
