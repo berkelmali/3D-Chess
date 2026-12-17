@@ -2479,3 +2479,87 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .act-btn[hidden] {
   display: none;
 }
+
+/* ---------- Günün bulmacası (v1.9) ---------- */
+.menu-btn.puzzle { border-color: rgba(129, 182, 76, 0.55); }
+.puzzle-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  backdrop-filter: blur(12px);
+  bottom: auto;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+.pz-kicker {
+  color: var(--gold-bright);
+  font-size: 0.72rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.pz-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  margin: 4px 0 8px;
+}
+.pz-meta { display: flex; gap: 6px; flex-wrap: wrap; }
+.pz-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.pz-themes { margin-top: 8px; color: var(--muted); font-size: 0.82rem; }
+.pz-status {
+  border-radius: 10px;
+  padding: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+}
+.pz-status.correct, .pz-status.solved { background: rgba(129, 182, 76, 0.16); border-color: rgba(129, 182, 76, 0.5); color: #cfe9b4; }
+.pz-status.wrong, .pz-status.error { background: rgba(230, 57, 70, 0.16); border-color: rgba(230, 57, 70, 0.5); color: #ffc2c7; animation: pz-shake 0.35s; }
+.pz-status.revealed { background: rgba(78, 168, 222, 0.14); border-color: rgba(78, 168, 222, 0.45); }
+@keyframes pz-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+.pz-progress { display: flex; gap: 6px; }
+.pz-progress i {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.pz-progress i.done { background: var(--green); }
+.pz-reward {
+  text-align: center;
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+.pz-streak { font-size: 0.95rem; }
+.pz-streak b { color: #ffb24a; }
+.pz-best { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 2px; }
+.pz-week { display: flex; gap: 5px; }
+.pz-day {
+  flex: 1;
+  text-align: center;
+  font-size: 0.7rem;
+  padding: 5px 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.pz-day.clean { background: rgba(129, 182, 76, 0.35); color: #fff; }
+.pz-day.solved { background: rgba(129, 182, 76, 0.2); color: #e2f2d2; }
+.pz-day.revealed { background: rgba(78, 168, 222, 0.2); color: #d7ecf9; }
+.pz-day.today { border-color: var(--gold); }
+.action-row.pz-actions { margin-top: 2px; grid-template-columns: repeat(4, 1fr); }
+.pz-source { color: var(--muted); font-size: 0.72rem; text-decoration: none; }
+.pz-source:hover { color: var(--text); }

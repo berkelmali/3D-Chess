@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v1.8.0 (15 Aralık 2026)
+Son güncelleme: v1.9.0 (17 Aralık 2026)
 
 ---
 
@@ -54,20 +54,20 @@ Son güncelleme: v1.8.0 (15 Aralık 2026)
 - **+** 6 bot, kişilikleri ve sözleriyle (v1.1)
 - **+** Aynı ekranda 2 kişi (v1.6)
 - **+** Hikâye modu "Dört Diyarın Ustası": Mısır, Viking, Japon ve Maya diyarları, 12 rakip, diyar sonunda tema ödülü (v1.7)
-- **Büyücü Düellosu:** mana ve büyüler. Bir sonraki büyük paket (v1.8 adayı).
+- **Büyücü Düellosu:** mana ve büyüler. Bir sonraki büyük paket (v2.0 adayı; motor tarafı yarım hâliyle saklandı).
 - **Katedral Mührü (roguelike mod):** her maç başında 3 ründen birini seçme. Örnekler: Gölge Piyonu, Buz Mührü, Kraliyet Kalkanı. Büyücü Düellosu ile birlikte tasarlanabilir.
 - Savaş Sisi (Fog of War): yalnızca kendi taşlarının gördüğü kareler aydınlık, gerisi sis
 - Atomik satranç: taş alınca 3×3 alan patlar. Mevcut taş parçalanma efekti burada kullanılabilir.
 - Sunak Hâkimiyeti (King of the Hill): şahı merkeze çıkaran kazanır
 - Chess960 (Fischer Random)
-- Taktik Zindanı (Puzzle Rush): 3 can ya da 3 dakika, artan zorluk
-- Günlük bulmaca ve seri takibi (Lichess CC0 bulmaca veritabanı)
+- Taktik Zindanı (Puzzle Rush): 3 can ya da 3 dakika, artan zorluk. Bulmaca altyapısı v1.9 ile hazır.
+- **+** Günlük bulmaca ve seri takibi: Lichess CC0 veritabanından seçilmiş 1.326 bulmaca, pazartesi kolaydan pazar ustaya zorluk, günlük seri ve son 7 gün takvimi, altın ödülü, 3 yeni başarım, sınırsız alıştırma bulmacası (v1.9)
 
 ## 5. Ses ve atmosfer
 
 - **+** Ses efektleri: hamle, taş alma, rok, şah, terfi, kazanma ve kaybetme (v1.1)
 - **+** Temalı taş ve tahta setleri: Mısır, Viking, Japon, Maya ve diğer skinler (v1.4)
-- Müzik ve her temaya özel ambiyans
+- **+** Müzik ve her temaya özel ambiyans: dosyasız, çalışırken üretilen müzik (katedral orgu ve çanı, Mısır udu ve defi, Viking boruları ve davulu, Japon kotosu ve flütü, Maya marimbası ve kuşları). Şahta kalp atışı, maç sonunda kısılır. Ayarlardan açılıp kapatılır, ayrı ses düzeyi var. (v1.9)
 - **+** Tepkisel katedral: şahta meşaleler kızıla döner, oyun sonunda ışık kısılır ve sis koyulaşır. Ayarlardan kapatılabilir. (v1.8)
 - Katedral, Buz Mabedi ve Obsidyen Mahzen gibi farklı mekân temaları
 - Prosedürel 3D ses: mermer sürtünmesi, kılıç çarpışması, gotik çan, meşale çıtırtısı

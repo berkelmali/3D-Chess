@@ -49,8 +49,22 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'story-all', icon: '📖', name: 'Dört Diyarın Ustası', desc: 'Hikâye modundaki dört diyarı da tamamla.', reward: 250, tier: 'efsane' },
   { id: 'rating-1200', icon: '🛡️', name: 'Şövalye Rütbesi', desc: 'Puanını 1200\'e çıkar.', reward: 60, tier: 'altin' },
   { id: 'rating-1600', icon: '🧙', name: 'Başbüyücü Rütbesi', desc: 'Puanını 1600\'e çıkar.', reward: 150, tier: 'efsane' },
-  { id: 'games-50', icon: '🕯️', name: 'Katedral Müdavimi', desc: '50 maç oyna.', reward: 100, tier: 'altin' }
+  { id: 'games-50', icon: '🕯️', name: 'Katedral Müdavimi', desc: '50 maç oyna.', reward: 100, tier: 'altin' },
+  { id: 'puzzle-first', icon: '🧩', name: 'İlk Bilmece', desc: 'Günün bulmacasını ilk kez çöz.', reward: 20, tier: 'bronz' },
+  { id: 'puzzle-streak-7', icon: '🔥', name: 'Yedi Mühür', desc: 'Günün bulmacasını 7 gün art arda çöz.', reward: 80, tier: 'altin' },
+  { id: 'puzzle-50', icon: '📜', name: 'Bilmeceler Kitabı', desc: 'Toplam 50 bulmaca çöz.', reward: 60, tier: 'gumus' }
 ];
+
+/** Bulmaca çözüldükten sonra (güncellenmiş profile göre) açılan başarımlar */
+export function puzzleAchievements(p: Profile): string[] {
+  const out: string[] = [];
+  const pz = p.puzzles;
+  if (!pz) return out;
+  if (Object.values(pz.days || {}).some((v) => v === 'clean' || v === 'solved')) out.push('puzzle-first');
+  if (pz.streak >= 7 || pz.best >= 7) out.push('puzzle-streak-7');
+  if (pz.solved >= 50) out.push('puzzle-50');
+  return out;
+}
 
 export type GameFacts = {
   outcome: 'win' | 'loss' | 'draw';

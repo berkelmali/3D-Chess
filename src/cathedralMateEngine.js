@@ -1517,6 +1517,9 @@ export function initCathedralMate() {
     let lastCheckKey = '';
     let hotseatMode = false;      // aynı ekranda 2 oyuncu: bot yok, iki renk de oynanır
     let onlineMode = false;       // online maç: bot yok, rakip hamleleri ağdan gelir
+    // Bulmaca modu: çözüm hamleleri (UCI), sıradaki hamle sırası; rakip hamleleri otomatik oynanır
+    let puzzle = null;            // { moves: string[], idx: number, done: boolean }
+    let puzzleTimer = null;
     const remoteMoveQueue = [];
 
     function emitGameEvent(name, detail) {
@@ -2361,6 +2364,28 @@ export function initCathedralMate() {
         }
       }
 
+      // Bulmaca: oyuncunun hamlesi çözümle aynı olmalı (ya da doğrudan mat etmeli)
+      if (puzzle && !options.puzzleAuto) {
+        if (puzzle.done || piece.color !== playerColor || puzzle.idx % 2 === 0) return false;
+        const want = puzzle.moves[puzzle.idx];
+        const promoLetter = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n' };
+        const isPromo = piece.type === 'pawn' && (toR === 0 || toR === 7);
+        const uci = sqUci(fromR, fromC) + sqUci(toR, toC) + (isPromo ? promoLetter[options.promotion] || 'q' : '');
+        let ok = uci === want;
+        if (!ok) {
+          try {
+            ok = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC, enPassantTarget, isPromo ? options.promotion || 'queen' : null).endsWith('#');
+          } catch (e) {}
+        }
+        if (!ok) {
+          emitGameEvent('cm:puzzle-wrong', { uci, idx: puzzle.idx });
+          clearSquareHighlights();
+          selectedSquare = null;
+          validMoves = [];
+          return false;
+        }
+      }
+
       if (preMoveHighlightTask) {
         preMoveHighlightTask = null;
       }
@@ -2862,6 +2887,7 @@ export function initCathedralMate() {
           ply: moveHistory.length
         });
         updateTurnUI();
+        if (puzzle) puzzleAfterMove();
         maybeScheduleAIMove();
       }
 
@@ -3158,7 +3184,7 @@ export function initCathedralMate() {
     }
 
     function triggerAIMoveNow() {
-      if (isAnimatingMove || gameOver || aiThinking) return false;
+      if (isAnimatingMove || gameOver || aiThinking || puzzle) return false;
       aiThinking = true;
       const seqAtStart = aiRequestSeq;
       const turnAtStart = currentTurn;
@@ -3204,7 +3230,7 @@ export function initCathedralMate() {
         aiTimer = null;
       }
       if (gameOver || isAnimatingMove || preMoveHighlightTask) return;
-      if (!gameActive || aiThinking || onlineMode || hotseatMode) return;
+      if (!gameActive || aiThinking || onlineMode || hotseatMode || puzzle) return;
       if (scriptedGameActive) return;
       if (gameMode !== 'single' || !aiAutoPlay) return;
 
@@ -4042,7 +4068,7 @@ export function initCathedralMate() {
     // UI & Turn Status Updates
     // =========================================================================
     function emitResultOnce(payload) {
-      if (resultEmitted || !gameActive) return;
+      if (resultEmitted || !gameActive || puzzle) return;
       resultEmitted = true;
       if (aiTimer) {
         clearTimeout(aiTimer);
@@ -4138,8 +4164,10 @@ export function initCathedralMate() {
       } else {
         const turnLabel = `${sideName(currentTurn)} oynuyor`;
         const aiColor = playerColor === 'w' ? 'b' : 'w';
-        const isAiTurn = !hotseatMode && !scriptedGameActive && gameMode === 'single' && currentTurn === aiColor;
-        if (inCheck) {
+        const isAiTurn = !hotseatMode && !scriptedGameActive && gameMode === 'single' && currentTurn === aiColor && !puzzle;
+        if (puzzle && puzzle.done) {
+          turnText.textContent = 'Bulmaca tamamlandı';
+        } else if (inCheck) {
           turnText.textContent = `${turnLabel} — ŞAH!`;
         } else if (isAiTurn && gameActive) {
           turnText.textContent = `${turnLabel} (rakip düşünüyor)`;
@@ -5250,6 +5278,7 @@ export function initCathedralMate() {
     window.cathedralMate.enterMenu = (kind = 'menu') => {
       aiRequestSeq++;
       onlineMode = false;
+      stopPuzzle();
       hotseatMode = false;
       remoteMoveQueue.length = 0;
       aiThinking = false;
@@ -5270,6 +5299,7 @@ export function initCathedralMate() {
 
     window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false } = {}) => {
       botLevel = level;
+      stopPuzzle();
       onlineMode = Boolean(online);
       hotseatMode = Boolean(hotseat) && !onlineMode;
       remoteMoveQueue.length = 0;
@@ -5289,7 +5319,15 @@ export function initCathedralMate() {
     };
 
     window.cathedralMate.setAnimSpeed = (mode) => {
-      animSpeedMode = mode === 'fast' || mode === 'instant' ? mode : 'cinematic';
+      const next = mode === 'fast' || mode === 'instant' ? mode : 'cinematic';
+      if (puzzle && puzzleSavedAnim !== null) {
+        // bulmaca sürerken: ayar saklanır, bulmaca bitince uygulanır
+        puzzleSavedAnim = next;
+        animSpeedMode = next === 'cinematic' ? 'fast' : next;
+        cinematicCaptures = false;
+        return;
+      }
+      animSpeedMode = next;
       cinematicCaptures = animSpeedMode === 'cinematic';
     };
 
@@ -5350,6 +5388,147 @@ export function initCathedralMate() {
     };
 
     window.cathedralMate.requestHint = requestHint;
+
+    // =========================================================================
+    // Bulmacalar (Lichess biçimi: FEN, rakibin ilk hamlesiyle başlar, çözüm UCI)
+    // =========================================================================
+    function sqUci(r, c) {
+      return 'abcdefgh'[c] + (8 - r);
+    }
+    function uciSq(s) {
+      return { r: 8 - Number(s[1]), c: 'abcdefgh'.indexOf(s[0]) };
+    }
+    // Bulmacada taş almalar sinematik düello sahnesiyle uzamasın: sinematik ayar bulmaca boyunca "Hızlı" olur
+    let puzzleSavedAnim = null;
+    function stopPuzzle() {
+      puzzle = null;
+      if (puzzleSavedAnim !== null) {
+        animSpeedMode = puzzleSavedAnim;
+        cinematicCaptures = animSpeedMode === 'cinematic';
+        puzzleSavedAnim = null;
+      }
+      if (puzzleTimer) {
+        clearTimeout(puzzleTimer);
+        puzzleTimer = null;
+      }
+    }
+    function playPuzzleAuto() {
+      puzzleTimer = null;
+      if (!puzzle || puzzle.done || puzzle.idx % 2 !== 0) return;
+      if (isAnimatingMove) {
+        puzzleTimer = setTimeout(playPuzzleAuto, 120);
+        return;
+      }
+      const u = puzzle.moves[puzzle.idx];
+      const a = uciSq(u.slice(0, 2));
+      const b = uciSq(u.slice(2, 4));
+      const promo = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[u[4]] || 'queen';
+      if (!executeChessMove(a.r, a.c, b.r, b.c, { promotion: promo, puzzleAuto: true })) {
+        console.warn('Bulmaca hamlesi oynanamadı', u);
+        puzzle.done = true;
+        emitGameEvent('cm:puzzle-error', { uci: u });
+      }
+    }
+    function puzzleAfterMove() {
+      if (!puzzle) return;
+      puzzle.idx++;
+      const solved = puzzle.idx >= puzzle.moves.length;
+      emitGameEvent('cm:puzzle-progress', { idx: puzzle.idx, total: puzzle.moves.length, solved });
+      if (solved) {
+        puzzle.done = true;
+        gameOver = true;
+        const tt = document.getElementById('turn-text');
+        if (tt && getAllLegalMoves(currentTurn).length > 0) tt.textContent = 'Bulmaca tamamlandı';
+        return;
+      }
+      if (puzzle.idx % 2 === 0 && !puzzle.revealing) puzzleTimer = setTimeout(playPuzzleAuto, 520);
+    }
+    /**
+     * Bulmacayı başlatır. cells: 8x8 taş dizisi, turn: ilk hamleyi yapacak (rakip) taraf,
+     * castling: 'KQkq' biçimi, ep: geçerken alma karesi ya da null, moves: UCI çözüm (ilk hamle rakibin).
+     */
+    window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves }) => {
+      if (!Array.isArray(moves) || moves.length < 2) return false;
+      stopPuzzle();
+      puzzleSavedAnim = animSpeedMode;
+      if (animSpeedMode === 'cinematic') animSpeedMode = 'fast';
+      cinematicCaptures = false;
+      aiRequestSeq++;
+      onlineMode = false;
+      hotseatMode = false;
+      remoteMoveQueue.length = 0;
+      gameMode = 'single';
+      scriptedGameActive = false;
+      orbitControls.autoRotate = false;
+      activeMoveTweens.length = 0;
+      isAnimatingMove = false;
+      playerColor = turn === 'w' ? 'b' : 'w';
+      gameActive = true;
+      puzzle = { moves: moves.slice(), idx: 0, done: false, revealing: false };
+      resetChessBoard(true, false);
+      clearAllPieces();
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const cell = cells[r][c];
+          if (!cell) continue;
+          const inst = instantiatePiece(cell.type, cell.color, r, c);
+          let moved = true;
+          if (cell.type === 'pawn') moved = r !== (cell.color === 'w' ? 6 : 1);
+          else if (cell.type === 'king') moved = !(r === (cell.color === 'w' ? 7 : 0) && c === 4 && (cell.color === 'w' ? /[KQ]/ : /[kq]/).test(castling));
+          else if (cell.type === 'rook') {
+            const home = cell.color === 'w' ? 7 : 0;
+            const flag = c === 7 ? 'K' : c === 0 ? 'Q' : '';
+            moved = !(r === home && flag && castling.includes(cell.color === 'w' ? flag : flag.toLowerCase()));
+          }
+          inst.hasMoved = moved;
+          boardState[r][c] = inst;
+        }
+      }
+      currentTurn = turn === 'b' ? 'b' : 'w';
+      enPassantTarget = ep;
+      positionKeys = [positionKey(boardCells(), currentTurn, enPassantTarget)];
+      renderer.shadowMap.needsUpdate = true;
+      updateTurnUI();
+      puzzleTimer = setTimeout(playPuzzleAuto, 900);
+      return true;
+    };
+    // İpucu: sıradaki çözüm hamlesinin taşı ve hedefi
+    window.cathedralMate.puzzleHint = (showTarget = false) => {
+      if (!puzzle || puzzle.done || puzzle.idx % 2 === 0 || isAnimatingMove) return null;
+      const u = puzzle.moves[puzzle.idx];
+      const a = uciSq(u.slice(0, 2));
+      const b = uciSq(u.slice(2, 4));
+      selectedSquare = { r: a.r, c: a.c };
+      validMoves = getLegalMovesForPiece(a.r, a.c);
+      showSquareHighlights(a.r, a.c, showTarget ? validMoves.filter((m) => m.r === b.r && m.c === b.c) : []);
+      return u;
+    };
+    // Çözümü göster: kalan hamleler sırayla oynanır
+    window.cathedralMate.puzzleReveal = () => {
+      if (!puzzle || puzzle.done) return false;
+      puzzle.revealing = true;
+      const step = () => {
+        puzzleTimer = null;
+        if (!puzzle || puzzle.done) return;
+        if (isAnimatingMove) {
+          puzzleTimer = setTimeout(step, 120);
+          return;
+        }
+        const u = puzzle.moves[puzzle.idx];
+        const a = uciSq(u.slice(0, 2));
+        const b = uciSq(u.slice(2, 4));
+        const promo = { q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[u[4]] || 'queen';
+        if (!executeChessMove(a.r, a.c, b.r, b.c, { promotion: promo, puzzleAuto: true })) {
+          puzzle.done = true;
+          return;
+        }
+        if (puzzle && !puzzle.done) puzzleTimer = setTimeout(step, 700);
+      };
+      if (puzzleTimer) clearTimeout(puzzleTimer);
+      step();
+      return true;
+    };
+    window.cathedralMate.getPuzzleState = () => (puzzle ? { idx: puzzle.idx, total: puzzle.moves.length, done: puzzle.done, next: puzzle.done ? null : puzzle.moves[puzzle.idx] } : null);
 
     // Online: rakibin hamlesi kuyruğa alınır, eldeki animasyon bitince oynatılır
     window.cathedralMate.applyRemoteMove = (fr, fc, tr, tc, promo) => {

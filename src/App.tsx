@@ -24,11 +24,11 @@ import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLoca
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
-import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, puzzleAchievements, newOnes, grant, type Achievement } from './game/achievements';
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -100,8 +100,40 @@ const PROMO_OPTIONS: { type: string; label: string }[] = [
   { type: 'knight', label: 'At' }
 ];
 import { play, setSoundEnabled, setVolume } from './game/sound';
+import {
+  dailyPuzzle,
+  practicePuzzle,
+  parseFen,
+  dayKey,
+  dayDiff,
+  themeLabels,
+  puzzleUrl,
+  WEEKDAY_NAMES,
+  WEEKDAY_LEVEL,
+  DAILY_REWARD,
+  DAILY_STREAK_BONUS,
+  PRACTICE_REWARD,
+  type Puzzle
+} from './game/puzzles';
+import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle';
+
+type PuzzleCtx = {
+  puzzle: Puzzle;
+  kind: 'daily' | 'practice';
+  day: string;
+  weekday: number;
+  /** Günlük bulmaca bugün zaten çözülmüşse tekrar oynanır, ödül yok */
+  replay: boolean;
+  mistakes: number;
+  hint: number;
+  revealed: boolean;
+  status: 'play' | 'wrong' | 'correct' | 'solved' | 'revealed' | 'error';
+  idx: number;
+  reward?: number;
+  note?: string;
+};
 type MoveEntry = { san: string; color: 'w' | 'b'; capturedType: string | null };
 type GameResult = {
   outcome: 'win' | 'loss' | 'draw';
@@ -130,6 +162,10 @@ type CathedralMateApi = {
   toggleUI?: (force?: boolean) => void;
   enterMenu?: (kind?: string) => void;
   startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean; hotseat?: boolean }) => void;
+  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[] }) => boolean;
+  puzzleHint?: (showTarget?: boolean) => string | null;
+  puzzleReveal?: () => boolean;
+  getPuzzleState?: () => { idx: number; total: number; done: boolean; next: string | null } | null;
   setCoordinates?: (v: boolean) => void;
   getHistory?: () => Parameters<typeof analyzeGame>[0];
   getGameState?: () => {
@@ -201,6 +237,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [goldAnim, setGoldAnim] = useState(0);
   const [promo, setPromo] = useState<{ color: 'w' | 'b' } | null>(null);
+  // Bulmacalar
+  const [pz, setPz] = useState<PuzzleCtx | null>(null);
+  const pzRef = useRef<PuzzleCtx | null>(null);
+  pzRef.current = pz;
   // Satranç saati (bot ve aynı ekran maçları)
   const [clockOn, setClockOn] = useState<{ base: number; inc: number } | null>(null);
   const clockOnRef = useRef(clockOn);
@@ -335,6 +375,7 @@ export default function App() {
     const pieces = PIECE_SKINS.find((s) => s.id === (previewPieces || p.equippedPieces)) || PIECE_SKINS[0];
     const board = BOARD_SKINS.find((s) => s.id === (previewBoard || p.equippedBoards)) || BOARD_SKINS[0];
     api().applySkin?.({ pieces, board });
+    setMusicTheme(musicThemeForBoard(board.id));
   }, []);
 
   /** Hesapla giriş yapıldığında (ya da kayıtlı oturum açılışta geri yüklendiğinde) profili hesaba geçirir */
@@ -460,7 +501,21 @@ export default function App() {
     api().setAnimSpeed?.(profile.settings.animSpeed);
     api().setGraphicsQuality?.(profile.settings.gfx);
     api().setAtmosphere?.(profile.settings.atmosphere !== false);
+    setMusicVolume(profile.settings.musicVolume ?? 0.5);
+    setMusicEnabled(profile.settings.music !== false);
   }, [profile.settings, engineReady]);
+
+  // Müzik: tarayıcı ses bağlamı ilk tıklamada açılabilir, o an başlat
+  useEffect(() => {
+    (window as unknown as { __cmMusic?: () => unknown }).__cmMusic = musicState;
+    const kick = () => kickMusic();
+    window.addEventListener('pointerdown', kick);
+    window.addEventListener('keydown', kick);
+    return () => {
+      window.removeEventListener('pointerdown', kick);
+      window.removeEventListener('keydown', kick);
+    };
+  }, []);
 
   // Motor olayları
   useEffect(() => {
@@ -669,7 +724,7 @@ export default function App() {
     window.addEventListener('cm:gameover', onGameOver);
     const onPromo = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (screenRef.current !== 'game') return;
+      if (screenRef.current !== 'game' && screenRef.current !== 'puzzle') return;
       setPromo({ color: d.color === 'b' ? 'b' : 'w' });
       play('click');
     };
@@ -827,6 +882,7 @@ export default function App() {
     setClockOn(null);
     setStoryCtx(null);
     storyRef.current = null;
+    setPz(null);
     setEvalNow(null);
     evalSeqRef.current++;
     analysisSeqRef.current++;
@@ -904,6 +960,159 @@ export default function App() {
     api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat });
     play('start');
   };
+
+  // ---------------------------------------------------------------------------
+  // Bulmacalar
+  // ---------------------------------------------------------------------------
+  const runPuzzle = (ctx: Omit<PuzzleCtx, 'mistakes' | 'hint' | 'revealed' | 'status' | 'idx' | 'reward' | 'note'>) => {
+    cleanupOnline();
+    const f = parseFen(ctx.puzzle.fen);
+    setResult(null);
+    setShowResult(false);
+    setCheck(null);
+    setPromo(null);
+    setClockOn(null);
+    setStoryCtx(null);
+    storyRef.current = null;
+    gameIdRef.current++;
+    applyEquipped(profileRef.current);
+    setPz({ ...ctx, mistakes: 0, hint: 0, revealed: false, status: 'play', idx: 0 });
+    setScreen('puzzle');
+    screenRef.current = 'puzzle';
+    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves });
+    if (!ok) setPz((p) => (p ? { ...p, status: 'error' } : p));
+    play('start');
+  };
+
+  const openDaily = () => {
+    const key = dayKey();
+    const { puzzle, weekday } = dailyPuzzle(key);
+    const done = profileRef.current.puzzles?.days?.[key];
+    runPuzzle({ puzzle, kind: 'daily', day: key, weekday, replay: Boolean(done) });
+  };
+
+  const startPractice = () => {
+    const p = profileRef.current;
+    const key = dayKey();
+    const pick = practicePuzzle(p.rating, p.puzzles?.recent || [], dailyPuzzle(key).puzzle.id);
+    runPuzzle({ puzzle: pick, kind: 'practice', day: key, weekday: 0, replay: false });
+  };
+
+  const onPuzzleHint = () => {
+    const cur = pzRef.current;
+    if (!cur || cur.status === 'solved' || cur.status === 'revealed') return;
+    // ilk ipucu taşı, ikincisi hedef kareyi de gösterir
+    const u = api().puzzleHint?.(cur.hint >= 1);
+    if (!u) return play('error');
+    play('click');
+    setPz({ ...cur, hint: cur.hint + 1 });
+    showToast(cur.hint >= 1 ? 'İpucu: taş ve hedef kare işaretlendi' : 'İpucu: oynaman gereken taş işaretlendi. Tekrar basarsan hedef kare de görünür.');
+  };
+
+  const finishPuzzle = (cur: PuzzleCtx, revealed: boolean) => {
+    const p = profileRef.current;
+    const stats = p.puzzles || { streak: 0, best: 0, lastDaily: '', solved: 0, days: {}, recent: [] };
+    const clean = !revealed && cur.mistakes === 0 && cur.hint === 0;
+    let gold = 0;
+    let note = '';
+    let next = { ...stats, days: { ...stats.days }, recent: [...stats.recent] };
+    if (cur.kind === 'daily' && !cur.replay) {
+      if (revealed) {
+        next.days[cur.day] = 'revealed';
+        note = '';
+      } else {
+        const gap = next.lastDaily ? dayDiff(next.lastDaily, cur.day) : 99;
+        const streak = gap === 0 ? next.streak : gap === 1 ? next.streak + 1 : 1;
+        next = {
+          ...next,
+          streak,
+          best: Math.max(next.best, streak),
+          lastDaily: cur.day,
+          solved: next.solved + 1
+        };
+        next.days[cur.day] = clean ? 'clean' : 'solved';
+        gold = (clean ? DAILY_REWARD : Math.round(DAILY_REWARD / 2)) + Math.min(streak, 10) * DAILY_STREAK_BONUS;
+        note = clean
+          ? `Kusursuz çözüm! Serin ${streak} gün oldu.`
+          : `Çözdün! Serin ${streak} gün oldu. Hatasız çözersen ödül iki katı.`;
+      }
+    } else if (!revealed) {
+      if (cur.kind === 'practice') {
+        next.solved += 1;
+        next.recent = [...next.recent, cur.puzzle.id].slice(-40);
+        gold = clean ? PRACTICE_REWARD : 0;
+      }
+      note = cur.replay ? 'Çözdün! Bugünün ödülünü zaten almıştın.' : clean ? 'Kusursuz çözüm!' : 'Çözdün!';
+    }
+    const earned = newOnes(p, puzzleAchievements({ ...p, puzzles: next }));
+    updateProfile((prev) => grant({ ...prev, gold: prev.gold + gold, puzzles: next }, earned));
+    const achGold = earned.reduce((n, a) => n + a.reward, 0);
+    if (earned.length) showToast(`Başarım açıldı: ${earned.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${achGold} altın)`);
+    setPz({ ...cur, status: revealed ? 'revealed' : 'solved', revealed, reward: gold + achGold, note });
+    if (!revealed) {
+      play('win');
+      if (gold > 0) window.setTimeout(() => play('coin'), 700);
+    }
+  };
+
+  const onPuzzleReveal = () => {
+    const cur = pzRef.current;
+    if (!cur || cur.status === 'solved' || cur.status === 'revealed') return;
+    play('click');
+    if (api().puzzleReveal?.()) {
+      const upd = { ...cur, revealed: true };
+      setPz(upd);
+      finishPuzzle(upd, true);
+    }
+  };
+
+  // Bulmaca olayları
+  useEffect(() => {
+    const onProgress = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      const cur = pzRef.current;
+      if (screenRef.current !== 'puzzle' || !cur) return;
+      if (cur.revealed) {
+        setPz({ ...cur, idx: d.idx });
+        return;
+      }
+      if (d.solved) {
+        finishPuzzle({ ...cur, idx: d.idx }, false);
+        return;
+      }
+      // oyuncunun doğru hamlesinden sonra (sıra rakipte) "Doğru!" yazar
+      setPz({ ...cur, idx: d.idx, status: d.idx % 2 === 0 ? 'correct' : 'play' });
+    };
+    const onWrong = () => {
+      const cur = pzRef.current;
+      if (screenRef.current !== 'puzzle' || !cur) return;
+      play('error');
+      setPz({ ...cur, mistakes: cur.mistakes + 1, status: 'wrong' });
+    };
+    const onPzError = () => {
+      const cur = pzRef.current;
+      if (cur) setPz({ ...cur, status: 'error' });
+    };
+    const onMoveSound = (e: Event) => {
+      if (screenRef.current !== 'puzzle') return;
+      const d = (e as CustomEvent).detail;
+      if (d.san.includes('+') || d.san.includes('#')) play('check');
+      else if (d.promotion) play('promote');
+      else if (d.capture) play('capture');
+      else if (d.castle) play('castle');
+      else play('move');
+    };
+    window.addEventListener('cm:puzzle-progress', onProgress);
+    window.addEventListener('cm:puzzle-wrong', onWrong);
+    window.addEventListener('cm:puzzle-error', onPzError);
+    window.addEventListener('cm:move', onMoveSound);
+    return () => {
+      window.removeEventListener('cm:puzzle-progress', onProgress);
+      window.removeEventListener('cm:puzzle-wrong', onWrong);
+      window.removeEventListener('cm:puzzle-error', onPzError);
+      window.removeEventListener('cm:move', onMoveSound);
+    };
+  });
 
   const onHint = () => {
     if (result) return;
@@ -1215,6 +1424,22 @@ export default function App() {
 
   const isHotseat = bot.id === 'hotseat';
   const playerInCheck = check && (isHotseat || check.color === playerColor);
+  // Bulmaca serisi: son çözülen gün bugün ya da dünse seri sürüyor
+  const today = dayKey();
+  const pzStats = profile.puzzles;
+  const shownStreak = pzStats && pzStats.lastDaily && dayDiff(pzStats.lastDaily, today) <= 1 ? pzStats.streak : 0;
+  const dailyDone = Boolean(pzStats?.days?.[today] && pzStats.days[today] !== 'revealed');
+  const lastWeek = Array.from({ length: 7 }).map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    const key = dayKey(d);
+    return { key, state: pzStats?.days?.[key], label: ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'][(d.getDay() + 6) % 7] };
+  });
+
+  // Müzik ruh hâli: menüde yumuşak, maçta tam, şahta kalp atışı, maç sonunda kısık
+  useEffect(() => {
+    setMusicMood(screen === 'puzzle' ? 'game' : screen !== 'game' ? 'menu' : result ? 'end' : check ? 'check' : 'game');
+  }, [screen, result, check]);
   const sideToMove: 'w' | 'b' = moves.length % 2 === 0 ? 'w' : 'b';
   const nameOf = (c: 'w' | 'b') =>
     isHotseat ? (c === 'w' ? 'Beyaz oyuncu' : 'Siyah oyuncu') : c === playerColor ? profile.name : bot.name;
@@ -1258,7 +1483,7 @@ export default function App() {
       <div id="canvas-container"></div>
 
       {/* Üst bilgi çubuğu (menü ekranları) */}
-      {screen !== 'game' && screen !== 'loading' && screen !== 'auth' && (
+      {screen !== 'game' && screen !== 'puzzle' && screen !== 'loading' && screen !== 'auth' && (
         <div className="topbar">
           <div
             className={`topbar-chip account-chip ${account ? 'signed' : ''}`}
@@ -1370,6 +1595,13 @@ export default function App() {
               <span className="menu-btn-icon">⚔</span> Oyna
               <span className="menu-btn-sub">Bot ya da arkadaşına karşı</span>
             </button>
+            <button className="menu-btn puzzle" id="btn-menu-puzzle" onClick={() => { play('click'); openDaily(); }}>
+              <span className="menu-btn-icon">🧩</span> Günün Bulmacası
+              <span className="menu-btn-sub">
+                {dailyDone ? '✓ Bugün çözüldü' : `${WEEKDAY_LEVEL[(new Date().getDay() + 6) % 7]} • yeni bulmaca`}
+                {shownStreak > 0 ? ` • 🔥 ${shownStreak} gün` : ''}
+              </span>
+            </button>
             <button className="menu-btn story" id="btn-menu-story" onClick={() => openScreen('story')}>
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
@@ -1439,7 +1671,7 @@ export default function App() {
             <p>
               {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
               meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
-              tematik skinler, başarımlar, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              tematik skinler, başarımlar, günün bulmacası, temaya özel müzik, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
               olmadan çalışır.
             </p>
             <div className="about-grid">
@@ -1453,7 +1685,11 @@ export default function App() {
               </div>
               <div>
                 <b>Temalar</b>
-                <span>Mısır, Viking, Japon ve Maya setleri</span>
+                <span>Mısır, Viking, Japon ve Maya setleri, her birinin kendi müziği</span>
+              </div>
+              <div>
+                <b>Bulmacalar</b>
+                <span>Lichess bulmaca veritabanından (CC0) seçilmiş 1.326 bulmaca</span>
               </div>
               <div>
                 <b>Kullanılan açık kaynaklar</b>
@@ -1903,6 +2139,26 @@ export default function App() {
                 onMouseUp={() => play('move')}
               />
             </label>
+            <label className="toggle-row">
+              <span>
+                Müzik ve ambiyans
+                <small>Her temanın kendi müziği ve ortam sesi var: katedral orgu, Mısır udu, Viking boruları, Japon kotosu, Maya marimbası</small>
+              </span>
+              <input type="checkbox" id="set-music" checked={profile.settings.music !== false} onChange={(e) => setSetting('music', e.target.checked)} />
+            </label>
+            <label className="toggle-row">
+              <span>Müzik düzeyi</span>
+              <input
+                type="range"
+                id="set-music-volume"
+                min={0}
+                max={1}
+                step={0.05}
+                value={profile.settings.musicVolume ?? 0.5}
+                disabled={profile.settings.music === false}
+                onChange={(e) => setSetting('musicVolume', Number(e.target.value))}
+              />
+            </label>
             <div className="toggle-row">
               <span>
                 Animasyon hızı
@@ -2210,7 +2466,7 @@ export default function App() {
       )}
 
       {/* OYUN İÇİ ARAYÜZ: motor bu öğeleri kimlikleriyle bulduğu için hep sayfada durur */}
-      <div className={`game-hud ${screen === 'game' ? 'visible' : ''}`}>
+      <div className={`game-hud ${screen === 'game' || screen === 'puzzle' ? 'visible' : ''}`}>
         <button
           type="button"
           className="hud-btn mobile-only-restore-ui"
@@ -2250,7 +2506,89 @@ export default function App() {
           </div>
         </div>
 
+        {/* Bulmaca paneli */}
+        {screen === 'puzzle' && pz && (
+          <aside className="side-panel puzzle-panel" id="puzzle-panel">
+            <div className="pz-head">
+              <div className="pz-kicker">{pz.kind === 'daily' ? `Günün Bulmacası • ${WEEKDAY_NAMES[pz.weekday]}` : 'Alıştırma Bulmacası'}</div>
+              <div className="pz-title">
+                {pz.puzzle.moves.length > 0 && (pz.puzzle.fen.split(' ')[1] === 'w' ? 'Siyah' : 'Beyaz')} oynar ve kazanır
+              </div>
+              <div className="pz-meta">
+                <span className="pz-chip">♞ {pz.puzzle.rating}</span>
+                {pz.kind === 'daily' && <span className="pz-chip">{WEEKDAY_LEVEL[pz.weekday]}</span>}
+                <span className="pz-chip">{Math.ceil((pz.puzzle.moves.length - 1) / 2)} hamle</span>
+              </div>
+              {themeLabels(pz.puzzle.themes).length > 0 && (
+                <div className="pz-themes">{themeLabels(pz.puzzle.themes).join(' • ')}</div>
+              )}
+            </div>
+            <div className={`pz-status ${pz.status}`} id="puzzle-status">
+              {pz.status === 'play' &&
+                (pz.idx === 0 ? 'Rakip oynuyor…' : pz.idx % 2 === 1 ? 'Sıra sende. En iyi hamleyi bul.' : 'Rakip yanıt veriyor…')}
+              {pz.status === 'correct' && 'Doğru! Devam et.'}
+              {pz.status === 'wrong' && 'Bu hamle değil. Tekrar dene.'}
+              {pz.status === 'solved' && (pz.note || 'Çözdün!')}
+              {pz.status === 'revealed' && 'Çözüm gösterildi. Yarın yeni bir bulmaca seni bekliyor.'}
+              {pz.status === 'error' && 'Bu bulmaca yüklenemedi. Bir sonrakini dene.'}
+            </div>
+            <div className="pz-progress">
+              {Array.from({ length: Math.ceil((pz.puzzle.moves.length - 1) / 2) }).map((_, i) => (
+                <i key={i} className={Math.floor(pz.idx / 2) > i ? 'done' : ''} />
+              ))}
+            </div>
+            {(pz.status === 'solved' || pz.status === 'revealed') && pz.reward !== undefined && (
+              <div className="pz-reward" id="puzzle-reward">
+                {pz.reward > 0 ? (
+                  <>
+                    <span className="coin">●</span> +{pz.reward} altın
+                  </>
+                ) : (
+                  'Bu sefer ödül yok'
+                )}
+              </div>
+            )}
+            <div className="pz-streak" id="puzzle-streak">
+              🔥 Günlük seri: <b>{shownStreak}</b> gün
+              <span className="pz-best">En iyi: {profile.puzzles?.best || 0} • Çözülen: {profile.puzzles?.solved || 0}</span>
+            </div>
+            <div className="pz-week" title="Son 7 gün">
+              {lastWeek.map((d) => (
+                <span key={d.key} className={`pz-day ${d.state || ''} ${d.key === today ? 'today' : ''}`} title={d.key}>
+                  {d.label}
+                </span>
+              ))}
+            </div>
+            <div className="action-row pz-actions">
+              {pz.status !== 'solved' && pz.status !== 'revealed' && pz.status !== 'error' ? (
+                <>
+                  <button className="act-btn" id="btn-pz-hint" onClick={onPuzzleHint} disabled={pz.idx % 2 === 0}>
+                    <span>💡</span>İpucu
+                  </button>
+                  <button className="act-btn" id="btn-pz-reveal" onClick={onPuzzleReveal} disabled={pz.idx === 0}>
+                    <span>👁</span>Çözüm
+                  </button>
+                </>
+              ) : (
+                <button className="act-btn" id="btn-pz-next" onClick={() => startPractice()}>
+                  <span>➜</span>Alıştırma
+                </button>
+              )}
+              <button className="act-btn" id="btn-pz-retry" onClick={() => (pz.kind === 'daily' ? openDaily() : runPuzzle({ ...pz }))}>
+                <span>⟳</span>Baştan
+              </button>
+              <button className="act-btn" id="btn-pz-menu" onClick={goMenu}>
+                <span>☰</span>Menü
+              </button>
+            </div>
+            <a className="pz-source" href={puzzleUrl(pz.puzzle.id)} target="_blank" rel="noreferrer">
+              Bulmaca: Lichess veritabanı (CC0) #{pz.puzzle.id}
+            </a>
+          </aside>
+        )}
+
         {/* Sağ panel: oyuncu kartları ve hamleler */}
+        {screen === 'game' && (
         <aside className="side-panel">
           <div className={`player-card opponent ${thinking ? 'thinking' : ''}`} style={{ ['--bot-color' as string]: bot.color }}>
             <div className="pc-avatar">{bot.avatar}</div>
@@ -2339,6 +2677,7 @@ export default function App() {
             <div className={`pc-color ${playerColor}`} />
           </div>
         </aside>
+        )}
 
         <div id="hud-bottom">
           <div className="hint-pill" id="controls-hint">

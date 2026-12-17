@@ -16,6 +16,11 @@ function ac() {
   return ctx;
 }
 
+/** Müzik de aynı ses bağlamını kullanır */
+export function getAudioContext() {
+  return ac();
+}
+
 export function setSoundEnabled(v: boolean) {
   enabled = v;
 }
