@@ -2563,3 +2563,74 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .action-row.pz-actions { margin-top: 2px; grid-template-columns: repeat(4, 1fr); }
 .pz-source { color: var(--muted); font-size: 0.72rem; text-decoration: none; }
 .pz-source:hover { color: var(--text); }
+
+/* ---------- Büyücü Düellosu (v2.0) ---------- */
+.mode-note {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.pc-mana {
+  margin-left: 6px;
+  font-size: 0.78rem;
+  color: #b48cff;
+  font-weight: 700;
+}
+#hud-bottom { flex-direction: column; align-items: center; gap: 8px; }
+.spell-bar {
+  background: var(--panel);
+  border: 1px solid rgba(180, 140, 255, 0.45);
+  border-radius: 14px;
+  padding: 10px 12px;
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  box-shadow: 0 0 24px rgba(140, 90, 255, 0.18);
+}
+.spell-bar.waiting { opacity: 0.7; }
+.mana-row { display: flex; align-items: center; gap: 5px; }
+.mana-row i {
+  width: 14px;
+  height: 14px;
+  transform: rotate(45deg);
+  border: 1px solid rgba(180, 140, 255, 0.6);
+  background: rgba(180, 140, 255, 0.08);
+  border-radius: 3px;
+}
+.mana-row i.full {
+  background: linear-gradient(135deg, #d8c2ff, #7a3cff);
+  box-shadow: 0 0 8px rgba(160, 110, 255, 0.8);
+}
+.mana-num { margin-left: 6px; font-weight: 700; color: #d8c2ff; }
+.mana-side { margin-right: 6px; font-size: 0.78rem; color: var(--muted); }
+.spell-row { display: flex; gap: 8px; }
+.spell-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 2px solid var(--line);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 0.85rem;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.spell-btn:not(:disabled):hover { border-color: rgba(180, 140, 255, 0.7); transform: translateY(-1px); }
+.spell-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.spell-btn.targeting { border-color: #b48cff; background: rgba(180, 140, 255, 0.18); animation: spell-pulse 1s infinite; }
+.spell-btn.freeze .spell-icon { color: #8fd8ff; }
+.spell-btn.shield .spell-icon { color: #ffc94a; }
+.spell-btn.revive .spell-icon { color: #b48cff; }
+.spell-icon { font-size: 1.05rem; }
+.spell-cost { color: #d8c2ff; font-weight: 700; font-size: 0.78rem; }
+.spell-hint { font-size: 0.75rem; color: var(--muted); }
+@keyframes spell-pulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(180, 140, 255, 0); }
+  50% { box-shadow: 0 0 14px rgba(180, 140, 255, 0.7); }
+}

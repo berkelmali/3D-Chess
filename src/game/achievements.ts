@@ -52,6 +52,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'games-50', icon: '🕯️', name: 'Katedral Müdavimi', desc: '50 maç oyna.', reward: 100, tier: 'altin' },
   { id: 'puzzle-first', icon: '🧩', name: 'İlk Bilmece', desc: 'Günün bulmacasını ilk kez çöz.', reward: 20, tier: 'bronz' },
   { id: 'puzzle-streak-7', icon: '🔥', name: 'Yedi Mühür', desc: 'Günün bulmacasını 7 gün art arda çöz.', reward: 80, tier: 'altin' },
+  { id: 'duel-win', icon: '🪄', name: 'Büyü Ustası', desc: 'Büyücü Düellosu modunda bir botu yen.', reward: 50, tier: 'gumus' },
   { id: 'puzzle-50', icon: '📜', name: 'Bilmeceler Kitabı', desc: 'Toplam 50 bulmaca çöz.', reward: 60, tier: 'gumus' }
 ];
 

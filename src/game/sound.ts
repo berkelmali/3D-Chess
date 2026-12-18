@@ -78,7 +78,7 @@ function tone(c: AudioContext, t: number, freq: number, dur: number, gain: numbe
   osc.stop(t + dur + 0.05);
 }
 
-export type Sfx = 'move' | 'capture' | 'castle' | 'check' | 'start' | 'win' | 'lose' | 'draw' | 'coin' | 'click' | 'error' | 'promote';
+export type Sfx = 'move' | 'capture' | 'castle' | 'check' | 'start' | 'win' | 'lose' | 'draw' | 'coin' | 'click' | 'error' | 'promote' | 'freeze' | 'shield' | 'revive';
 
 export function play(kind: Sfx) {
   if (!enabled) return;
@@ -128,6 +128,20 @@ export function play(kind: Sfx) {
       break;
     case 'error':
       tone(c, t, 220, 0.18, 0.25, 'square');
+      break;
+    case 'freeze':
+      // buz: tiz, cam gibi inen tınılar
+      [2093, 1760, 1568, 1319].forEach((f, i) => tone(c, t + i * 0.06, f, 0.5, 0.12, 'sine'));
+      knock(c, t, 4200, 0.25, 0.4);
+      break;
+    case 'shield':
+      // kalkan: sıcak, parlayan akor
+      [392, 494, 587, 784].forEach((f) => tone(c, t, f, 0.9, 0.09, 'triangle'));
+      tone(c, t + 0.05, 1568, 0.6, 0.06, 'sine');
+      break;
+    case 'revive':
+      // diriliş: yükselen arpej
+      [262, 330, 392, 523, 659].forEach((f, i) => tone(c, t + i * 0.08, f, 0.5, 0.14, 'triangle'));
       break;
   }
 }

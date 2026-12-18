@@ -1571,6 +1571,7 @@ export function initCathedralMate() {
         cells: boardCells(),
         turn: currentTurn,
         ep: enPassantTarget,
+        ...duelRestrictionsFor(currentTurn),
         history: moveHistory.map((h) => ({ cells: h.snapshot.cells, turn: h.snapshot.currentTurn, ep: h.snapshot.enPassantTarget }))
       };
       return new Promise((resolve) => {
@@ -1830,6 +1831,7 @@ export function initCathedralMate() {
         scriptedGameActive,
         scriptDeviated,
         enPassantTarget,
+        duel: duelSnapshot(),
         cells: boardState.map((row) =>
           row.map((p) => (p ? { type: p.type, color: p.color, hasMoved: Boolean(p.hasMoved) } : null))
         )
@@ -1895,9 +1897,12 @@ export function initCathedralMate() {
         }
       }
 
+      duelRestore(snap.duel);
+      if (duelMode) showDuelTargets(null);
       renderer.shadowMap.needsUpdate = true;
       updateTurnUI();
       if (typeof updateScriptBarUI === 'function') updateScriptBarUI();
+      emitDuelState();
       return true;
     }
 
@@ -1939,6 +1944,8 @@ export function initCathedralMate() {
       halfmoveHistory = [];
       resultEmitted = false;
       lastCheckKey = '';
+      duelState = freshDuelState();
+      showDuelTargets(null);
 
       const backRow = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
       for (let c = 0; c < 8; c++) {
@@ -1960,6 +1967,7 @@ export function initCathedralMate() {
       updateTurnUI();
       if (typeof updateScriptBarUI === 'function') updateScriptBarUI();
       emitGameEvent('cm:reset', { playerColor });
+      emitDuelState();
       maybeScheduleAIMove();
     }
 
@@ -2139,7 +2147,7 @@ export function initCathedralMate() {
         }
       }
 
-      return legal;
+      return duelMode ? legal.filter((m) => duelMoveAllowed(piece, r, m)) : legal;
     }
 
     function getAllLegalMoves(color) {
@@ -2156,6 +2164,388 @@ export function initCathedralMate() {
         }
       }
       return all;
+    }
+
+    // =========================================================================
+    // Büyücü Düellosu: mana ve büyüler
+    // Her oyuncu kendi hamlesinden önce en fazla bir büyü yapar, sonra normal hamlesini oynar.
+    // Mana: her hamlede +1, taş alınca +1 daha (en fazla DUEL_MANA_MAX).
+    //   Buz Mührü (3): rakibin şah dışı bir taşı, rakibin sıradaki turunda oynayamaz.
+    //   Kraliyet Kalkanı (2): kendi şah dışı taşın, rakibin sıradaki turunda alınamaz.
+    //   Diriliş (4): kaybedilen bir piyon, kendi 2. sırandaki boş bir kareye geri döner.
+    // Büyü rakibi hiç yasal hamlesiz bırakırsa büyü bozulur (büyüyle mat/pat yok).
+    // =========================================================================
+    const DUEL_SPELLS = {
+      freeze: { cost: 3, name: 'Buz Mührü' },
+      shield: { cost: 2, name: 'Kraliyet Kalkanı' },
+      revive: { cost: 4, name: 'Diriliş' }
+    };
+    const DUEL_MANA_MAX = 7;
+    let duelMode = false;
+    let duelBypass = false;
+    function freshDuelState() {
+      return { mana: { w: 0, b: 0 }, cast: false, frozen: null, shield: null, targeting: null };
+    }
+    let duelState = freshDuelState();
+
+    function findPieceSquare(piece) {
+      if (!piece) return null;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (boardState[r][c] === piece) return { r, c };
+        }
+      }
+      return null;
+    }
+
+    function duelMoveAllowed(piece, fromR, m) {
+      if (!duelMode || duelBypass) return true;
+      const fz = duelState.frozen;
+      if (fz && fz.piece === piece && fz.by !== piece.color) return false;
+      const sh = duelState.shield;
+      if (sh && sh.by !== piece.color) {
+        const victim = m.enPassant ? boardState[fromR][m.c] : boardState[m.r][m.c];
+        if (victim && victim === sh.piece) return false;
+      }
+      return true;
+    }
+
+    function duelPawnCount(color) {
+      let n = 0;
+      for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+        const p = boardState[r][c];
+        if (p && p.color === color && p.type === 'pawn') n++;
+      }
+      return n;
+    }
+
+    function duelPublicState() {
+      const sq = (e) => {
+        if (!e) return null;
+        const s = findPieceSquare(e.piece);
+        return s ? { r: s.r, c: s.c, by: e.by } : null;
+      };
+      return {
+        active: duelMode,
+        mana: { ...duelState.mana },
+        max: DUEL_MANA_MAX,
+        cast: duelState.cast,
+        turn: currentTurn,
+        targeting: duelState.targeting,
+        frozen: sq(duelState.frozen),
+        shield: sq(duelState.shield),
+        canRevive: { w: duelPawnCount('w') < 8, b: duelPawnCount('b') < 8 }
+      };
+    }
+    function emitDuelState() {
+      if (!duelMode) return;
+      emitGameEvent('cm:duel', duelPublicState());
+    }
+
+    // Büyünün geçerli hedef kareleri (oyuncuya gösterilir)
+    function duelTargets(spell, color) {
+      const out = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = boardState[r][c];
+          if (spell === 'freeze' && p && p.color !== color && p.type !== 'king') out.push({ r, c });
+          else if (spell === 'shield' && p && p.color === color && p.type !== 'king') out.push({ r, c });
+          else if (spell === 'revive' && !p && r === (color === 'w' ? 6 : 1)) out.push({ r, c });
+        }
+      }
+      return out;
+    }
+
+    function duelCanCast(spell, color = currentTurn) {
+      const def = DUEL_SPELLS[spell];
+      if (!duelMode || !def || !gameActive || gameOver || isAnimatingMove) return false;
+      if (color !== currentTurn || duelState.cast) return false;
+      if (duelState.mana[color] < def.cost) return false;
+      if (spell === 'revive' && duelPawnCount(color) >= 8) return false;
+      return duelTargets(spell, color).length > 0;
+    }
+
+    function duelCast(spell, r, c, color = currentTurn) {
+      if (!duelCanCast(spell, color)) return false;
+      if (!duelTargets(spell, color).some((t) => t.r === r && t.c === c)) return false;
+      const def = DUEL_SPELLS[spell];
+      duelState.mana[color] -= def.cost;
+      duelState.cast = true;
+      duelState.targeting = null;
+      if (spell === 'freeze') duelState.frozen = { piece: boardState[r][c], by: color };
+      else if (spell === 'shield') duelState.shield = { piece: boardState[r][c], by: color };
+      else if (spell === 'revive') {
+        const inst = instantiatePiece('pawn', color, r, c);
+        inst.hasMoved = false;
+        boardState[r][c] = inst;
+        duelReviveFx(inst);
+        renderer.shadowMap.needsUpdate = true;
+      }
+      selectedSquare = null;
+      validMoves = [];
+      clearSquareHighlights();
+      duelSpellBurst(spell, r, c);
+      emitGameEvent('cm:spell', { spell, name: def.name, color, r, c });
+      updateTurnUI();
+      emitDuelState();
+      return true;
+    }
+
+    // Hamle bittiğinde (currentTurn rakibe geçtikten sonra) çağrılır
+    function duelAfterMove(moverColor, didCapture) {
+      if (!duelMode) return;
+      duelState.mana[moverColor] = Math.min(DUEL_MANA_MAX, duelState.mana[moverColor] + 1 + (didCapture ? 1 : 0));
+      if (duelState.frozen && (duelState.frozen.by !== moverColor || !findPieceSquare(duelState.frozen.piece))) duelState.frozen = null;
+      if (duelState.shield && (duelState.shield.by !== moverColor || !findPieceSquare(duelState.shield.piece))) duelState.shield = null;
+      duelState.cast = false;
+      duelState.targeting = null;
+      // Büyü sıradaki oyuncuyu hamlesiz bırakıyorsa bozulur
+      if ((duelState.frozen || duelState.shield) && getAllLegalMoves(currentTurn).length === 0) {
+        duelBypass = true;
+        const free = getAllLegalMoves(currentTurn).length;
+        duelBypass = false;
+        if (free > 0) {
+          duelState.frozen = null;
+          duelState.shield = null;
+          emitGameEvent('cm:spell-broken', { color: currentTurn });
+        }
+      }
+      emitDuelState();
+    }
+
+    function duelSnapshot() {
+      if (!duelMode) return null;
+      const sq = (e) => {
+        if (!e) return null;
+        const s = findPieceSquare(e.piece);
+        return s ? { r: s.r, c: s.c, by: e.by } : null;
+      };
+      return { mana: { ...duelState.mana }, cast: duelState.cast, frozen: sq(duelState.frozen), shield: sq(duelState.shield) };
+    }
+    function duelRestore(snap) {
+      if (!duelMode) return;
+      duelState = freshDuelState();
+      if (!snap) return;
+      duelState.mana = { ...snap.mana };
+      duelState.cast = Boolean(snap.cast);
+      if (snap.frozen && boardState[snap.frozen.r][snap.frozen.c]) duelState.frozen = { piece: boardState[snap.frozen.r][snap.frozen.c], by: snap.frozen.by };
+      if (snap.shield && boardState[snap.shield.r][snap.shield.c]) duelState.shield = { piece: boardState[snap.shield.r][snap.shield.c], by: snap.shield.by };
+    }
+
+    // Bot için: sıradaki tarafın donmuş taşları ve alamayacağı kalkanlı taşlar
+    function duelRestrictionsFor(color) {
+      if (!duelMode) return { frozen: [], shielded: [] };
+      const frozen = [];
+      const shielded = [];
+      if (duelState.frozen && duelState.frozen.by !== color) {
+        const s = findPieceSquare(duelState.frozen.piece);
+        if (s) frozen.push(s);
+      }
+      if (duelState.shield && duelState.shield.by !== color) {
+        const s = findPieceSquare(duelState.shield.piece);
+        if (s) shielded.push(s);
+      }
+      return { frozen, shielded };
+    }
+
+    // ---- Bot büyüleri ----
+    function attackersOf(r, c, byColor) {
+      const out = [];
+      for (let rr = 0; rr < 8; rr++) {
+        for (let cc = 0; cc < 8; cc++) {
+          const p = boardState[rr][cc];
+          if (!p || p.color !== byColor) continue;
+          if (getPseudoMovesForPiece(rr, cc, boardState).some((m) => m.r === r && m.c === c && m.capture)) {
+            out.push({ r: rr, c: cc, piece: p });
+          }
+        }
+      }
+      return out;
+    }
+    function isDefended(r, c, ownColor) {
+      // kareye geçici olarak rakip piyon koyup kendi taşlarının oraya "alabildiğine" bakılır
+      const saved = boardState[r][c];
+      boardState[r][c] = { type: 'pawn', color: ownColor === 'w' ? 'b' : 'w' };
+      const d = attackersOf(r, c, ownColor).length > 0;
+      boardState[r][c] = saved;
+      return d;
+    }
+    // Taşın tehlikede olma değeri: savunmasızsa tamamı, savunuluyorsa daha ucuz saldırgana karşı fark
+    function threatOn(r, c) {
+      const p = boardState[r][c];
+      if (!p || p.type === 'king') return { value: 0, attackers: [] };
+      const enemy = p.color === 'w' ? 'b' : 'w';
+      const attackers = attackersOf(r, c, enemy);
+      if (!attackers.length) return { value: 0, attackers };
+      const v = PIECE_VALUES[p.type];
+      const cheapest = Math.min(...attackers.map((a) => PIECE_VALUES[a.piece.type]));
+      const value = isDefended(r, c, p.color) ? Math.max(0, v - cheapest) : v;
+      return { value, attackers };
+    }
+
+    // Bot, hamlesini bildikten sonra büyüsünü seçer: hamle sonrası konuma bakar
+    function duelBotPlan(color, mv) {
+      if (!duelMode || duelState.cast) return null;
+      const mana = duelState.mana[color];
+      const enemy = color === 'w' ? 'b' : 'w';
+      if (botLevel <= 2 && Math.random() < 0.5) return null;
+      const piece = mv ? boardState[mv.fromR][mv.fromC] : null;
+      const target = mv ? boardState[mv.toR][mv.toC] : null;
+      if (mv && piece) {
+        boardState[mv.toR][mv.toC] = piece;
+        boardState[mv.fromR][mv.fromC] = null;
+      }
+      let best = null;
+      const consider = (spell, sq, value) => {
+        if (mana < DUEL_SPELLS[spell].cost || value < 250) return;
+        if (!best || value > best.value) best = { spell, r: sq.r, c: sq.c, value };
+      };
+      try {
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const p = boardState[r][c];
+            if (!p || p.type === 'king') continue;
+            const t = threatOn(r, c);
+            if (!t.value) continue;
+            if (p.color === color) {
+              // kendi taşımız tehlikede: kalkan ya da tek saldırganı dondur
+              consider('shield', { r, c }, t.value);
+              if (t.attackers.length === 1 && t.attackers[0].piece.type !== 'king') consider('freeze', t.attackers[0], t.value - 10);
+            } else if (p.color === enemy) {
+              // rakip taşı tehlikede: kaçamasın diye dondur
+              consider('freeze', { r, c }, t.value - 40);
+            }
+          }
+        }
+      } finally {
+        if (mv && piece) {
+          boardState[mv.fromR][mv.fromC] = piece;
+          boardState[mv.toR][mv.toC] = target;
+        }
+      }
+      if (!best) return null;
+      // hamle sonrası konumda bulundu: kare hamle öncesine çevrilir (oynayacak taşın kendisiyse eski karesi)
+      if (mv && best.r === mv.toR && best.c === mv.toC && piece && piece.color === color) {
+        best = { ...best, r: mv.fromR, c: mv.fromC };
+      } else if (mv && best.r === mv.toR && best.c === mv.toC) {
+        return null;
+      }
+      return best;
+    }
+    function duelBotPreRevive(color) {
+      if (!duelMode || duelState.cast) return false;
+      if (duelState.mana[color] < 6 || duelPawnCount(color) >= 8) return false;
+      const targets = duelTargets('revive', color);
+      if (!targets.length) return false;
+      // merkeze yakın sütunlar önce
+      targets.sort((a, b) => Math.abs(3.5 - a.c) - Math.abs(3.5 - b.c));
+      const t = targets[0];
+      return duelCast('revive', t.r, t.c, color);
+    }
+
+    // ---- Büyü görselleri ----
+    const duelFxGroup = new THREE.Group();
+    scene.add(duelFxGroup);
+    const iceMat = new THREE.MeshBasicMaterial({ color: 0x8fd8ff, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
+    const iceRingMat = new THREE.MeshBasicMaterial({ color: 0x9be7ff, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+    const shieldMat = new THREE.MeshBasicMaterial({ color: 0xffd36b, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide });
+    const shieldRingMat = new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+    const targetMat = new THREE.MeshBasicMaterial({ color: 0xb48cff, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+    const ringGeoDuel = new THREE.RingGeometry(0.125, 0.16, 36);
+    ringGeoDuel.rotateX(-Math.PI / 2);
+    const iceGeo = new THREE.CylinderGeometry(0.13, 0.15, 0.42, 6, 1, true);
+    const domeGeo = new THREE.SphereGeometry(0.17, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
+    const iceFx = new THREE.Group();
+    {
+      const cyl = new THREE.Mesh(iceGeo, iceMat);
+      cyl.position.y = 0.21;
+      iceFx.add(cyl);
+      iceFx.add(new THREE.Mesh(ringGeoDuel, iceRingMat));
+    }
+    const shieldFx = new THREE.Group();
+    {
+      const dome = new THREE.Mesh(domeGeo, shieldMat);
+      dome.scale.set(1, 2.2, 1);
+      shieldFx.add(dome);
+      shieldFx.add(new THREE.Mesh(ringGeoDuel, shieldRingMat));
+    }
+    // Işıklar hep sahnede kalır (yalnızca parlaklık değişir), böylece ışık sayısı değişip gölgelendiriciler yeniden derlenmez
+    const iceLight = new THREE.PointLight(0x7fd0ff, 0, 0.9, 2);
+    const shieldLight = new THREE.PointLight(0xffc860, 0, 0.9, 2);
+    const burstLight = new THREE.PointLight(0xffffff, 0, 1.6, 2);
+    scene.add(iceLight, shieldLight, burstLight);
+    iceFx.visible = false;
+    shieldFx.visible = false;
+    duelFxGroup.add(iceFx);
+    duelFxGroup.add(shieldFx);
+    const duelTargetGroup = new THREE.Group();
+    duelFxGroup.add(duelTargetGroup);
+    const duelBursts = [];
+
+    function placeFxOn(fx, light, entry, power) {
+      const p = entry && entry.piece;
+      if (!duelMode || !p || !p.mesh || !findPieceSquare(p)) {
+        fx.visible = false;
+        light.intensity = 0;
+        return;
+      }
+      fx.visible = true;
+      fx.position.set(p.mesh.position.x, BOARD_SURFACE_Y + 0.012, p.mesh.position.z);
+      light.position.set(p.mesh.position.x, BOARD_SURFACE_Y + 0.3, p.mesh.position.z);
+      light.intensity = power;
+    }
+    function showDuelTargets(spell) {
+      duelTargetGroup.clear();
+      if (!spell) return;
+      for (const t of duelTargets(spell, currentTurn)) {
+        const m = new THREE.Mesh(ringGeoDuel, targetMat);
+        const p = boardToWorld(t.r, t.c);
+        m.position.set(p.x, BOARD_SURFACE_Y + 0.014, p.z);
+        duelTargetGroup.add(m);
+      }
+    }
+    function duelSpellBurst(spell, r, c) {
+      const color = spell === 'freeze' ? 0x8fd8ff : spell === 'shield' ? 0xffc94a : 0xb48cff;
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(ringGeoDuel, mat);
+      const p = boardToWorld(r, c);
+      m.position.set(p.x, BOARD_SURFACE_Y + 0.016, p.z);
+      duelFxGroup.add(m);
+      burstLight.color.setHex(color);
+      burstLight.position.set(p.x, BOARD_SURFACE_Y + 0.35, p.z);
+      duelBursts.push({ mesh: m, t: 0 });
+    }
+    function duelReviveFx(inst) {
+      if (!inst || !inst.mesh) return;
+      const target = inst.mesh.position.y;
+      inst.mesh.position.y = target - 0.3;
+      let tt = 0;
+      activeMoveTweens.push((dt) => {
+        tt = Math.min(1, tt + dt / 0.7);
+        const e = 1 - Math.pow(1 - tt, 3);
+        inst.mesh.position.y = target - 0.3 * (1 - e);
+        return tt >= 1;
+      });
+    }
+    function updateDuelFx(dt) {
+      placeFxOn(iceFx, iceLight, duelState.frozen, 0.9);
+      placeFxOn(shieldFx, shieldLight, duelState.shield, 0.8);
+      if (iceFx.visible) iceFx.rotation.y += dt * 0.6;
+      if (shieldFx.visible) shieldFx.children[0].material.opacity = 0.16 + 0.08 * Math.sin(elapsedTotal * 3);
+      if (duelTargetGroup.children.length) targetMat.opacity = 0.55 + 0.35 * Math.sin(elapsedTotal * 5);
+      for (let i = duelBursts.length - 1; i >= 0; i--) {
+        const b = duelBursts[i];
+        b.t += dt;
+        const u = Math.min(1, b.t / 0.8);
+        b.mesh.scale.setScalar(1 + u * 2.5);
+        b.mesh.material.opacity = 0.9 * (1 - u);
+        burstLight.intensity = 3 * (1 - u);
+        if (u >= 1) {
+          duelFxGroup.remove(b.mesh);
+          b.mesh.material.dispose();
+          duelBursts.splice(i, 1);
+        }
+      }
     }
 
     // =========================================================================
@@ -2865,6 +3255,7 @@ export function initCathedralMate() {
         halfmoveClock = didCapture || piece.type === 'pawn' ? 0 : halfmoveClock + 1;
         enPassantTarget =
           piece.type === 'pawn' && Math.abs(toR - fromR) === 2 ? { r: (fromR + toR) / 2, c: fromC } : null;
+        duelAfterMove(piece.color, didCapture);
         positionKeys.push(positionKey(boardCells(), currentTurn, enPassantTarget));
         let sanFinal = sanBase;
         if (isKingInCheck(currentTurn, boardState)) {
@@ -3191,6 +3582,8 @@ export function initCathedralMate() {
       const plyAtStart = moveHistory.length;
       emitGameEvent('cm:thinking', { thinking: true });
       const started = performance.now();
+      // Büyücü Düellosu: bot bol manası varsa önce kayıp piyonunu diriltir
+      if (duelMode && !hotseatMode) duelBotPreRevive(currentTurn);
       computeMoveAsync(botLevel).then((chosen) => {
         // Bot en az ~0.45 sn düşünsün (doğal his)
         const wait = Math.max(0, 450 - (performance.now() - started));
@@ -3202,6 +3595,10 @@ export function initCathedralMate() {
           let mv = chosen;
           if (!mv) mv = chooseSmartAIMove(currentTurn);
           if (!mv) return;
+          if (duelMode && !hotseatMode) {
+            const plan = duelBotPlan(currentTurn, mv);
+            if (plan) duelCast(plan.spell, plan.r, plan.c, currentTurn);
+          }
           if (!executeChessMove(mv.fromR, mv.fromC, mv.toR, mv.toC, { promotion: mv.promotion || 'queen' })) {
             const fb = chooseSmartAIMove(currentTurn);
             if (fb) executeChessMove(fb.fromR, fb.fromC, fb.toR, fb.toC);
@@ -4351,6 +4748,17 @@ export function initCathedralMate() {
 
       if (clickedR === -1) return;
 
+      // Büyücü Düellosu: büyü hedefi seçiliyorsa tıklama büyüyü yapar
+      if (duelMode && duelState.targeting) {
+        const spell = duelState.targeting;
+        if (!duelCast(spell, clickedR, clickedC)) {
+          duelState.targeting = null;
+          emitDuelState();
+        }
+        showDuelTargets(null);
+        return;
+      }
+
       // Cancel any pending scripted pre-move highlight timer when the user manually interacts with the board
       if (preMoveHighlightTask) {
         preMoveHighlightTask = null;
@@ -5279,6 +5687,9 @@ export function initCathedralMate() {
       aiRequestSeq++;
       onlineMode = false;
       stopPuzzle();
+      duelMode = false;
+      duelState = freshDuelState();
+      showDuelTargets(null);
       hotseatMode = false;
       remoteMoveQueue.length = 0;
       aiThinking = false;
@@ -5297,10 +5708,11 @@ export function initCathedralMate() {
       setMenuCamera(kind);
     };
 
-    window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false } = {}) => {
+    window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false, duel = false } = {}) => {
       botLevel = level;
       stopPuzzle();
       onlineMode = Boolean(online);
+      duelMode = Boolean(duel) && !onlineMode;
       hotseatMode = Boolean(hotseat) && !onlineMode;
       remoteMoveQueue.length = 0;
       cinematicCaptures = Boolean(cinematic);
@@ -5450,6 +5862,9 @@ export function initCathedralMate() {
     window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves }) => {
       if (!Array.isArray(moves) || moves.length < 2) return false;
       stopPuzzle();
+      duelMode = false;
+      duelState = freshDuelState();
+      showDuelTargets(null);
       puzzleSavedAnim = animSpeedMode;
       if (animSpeedMode === 'cinematic') animSpeedMode = 'fast';
       cinematicCaptures = false;
@@ -5529,6 +5944,33 @@ export function initCathedralMate() {
       return true;
     };
     window.cathedralMate.getPuzzleState = () => (puzzle ? { idx: puzzle.idx, total: puzzle.moves.length, done: puzzle.done, next: puzzle.done ? null : puzzle.moves[puzzle.idx] } : null);
+    // Büyücü Düellosu arayüzü: büyü seç (hedef kareler parlar), tahtada hedefe tıkla
+    window.cathedralMate.duelSelectSpell = (spell) => {
+      if (!duelMode) return false;
+      if (!spell || duelState.targeting === spell) {
+        duelState.targeting = null;
+        showDuelTargets(null);
+        emitDuelState();
+        return true;
+      }
+      if (!hotseatMode && currentTurn !== playerColor) return false;
+      if (aiThinking || !duelCanCast(spell)) return false;
+      duelState.targeting = spell;
+      selectedSquare = null;
+      validMoves = [];
+      clearSquareHighlights();
+      showDuelTargets(spell);
+      emitDuelState();
+      return true;
+    };
+    window.cathedralMate.duelCast = (spell, r, c) => {
+      if (!duelMode || aiThinking) return false;
+      if (!hotseatMode && currentTurn !== playerColor) return false;
+      const ok = duelCast(spell, r, c);
+      if (ok) showDuelTargets(null);
+      return ok;
+    };
+    window.cathedralMate.getDuelState = () => duelPublicState();
 
     // Online: rakibin hamlesi kuyruğa alınır, eldeki animasyon bitince oynatılır
     window.cathedralMate.applyRemoteMove = (fr, fc, tr, tc, promo) => {
@@ -5692,6 +6134,7 @@ export function initCathedralMate() {
     function stepScene(dt, doRender = true) {
       elapsedTotal += dt;
       processRemoteMoves();
+      updateDuelFx(dt);
       if (checkMarker.visible) {
         const pulse = 0.5 + 0.5 * Math.sin(elapsedTotal * 6.5);
         checkMarker.scale.setScalar(1 + pulse * 0.12);

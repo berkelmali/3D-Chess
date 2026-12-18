@@ -28,7 +28,7 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '2.0.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -119,6 +119,25 @@ import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThem
 
 type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle';
 
+type SpellId = 'freeze' | 'shield' | 'revive';
+type DuelState = {
+  active: boolean;
+  mana: { w: number; b: number };
+  max: number;
+  cast: boolean;
+  turn: 'w' | 'b';
+  targeting: SpellId | null;
+  frozen: { r: number; c: number; by: 'w' | 'b' } | null;
+  shield: { r: number; c: number; by: 'w' | 'b' } | null;
+  canRevive: { w: boolean; b: boolean };
+};
+const SPELLS: { id: SpellId; name: string; icon: string; cost: number; key: string; desc: string }[] = [
+  { id: 'shield', name: 'Kraliyet Kalkanı', icon: '🛡', cost: 2, key: '1', desc: 'Kendi taşın (şah hariç) rakibin sıradaki turunda alınamaz.' },
+  { id: 'freeze', name: 'Buz Mührü', icon: '❄', cost: 3, key: '2', desc: 'Rakibin bir taşı (şah hariç) onun sıradaki turunda oynayamaz.' },
+  { id: 'revive', name: 'Diriliş', icon: '✚', cost: 4, key: '3', desc: 'Kaybettiğin bir piyon kendi 2. sırandaki boş bir kareye geri döner.' }
+];
+const SQ = (r: number, c: number) => 'abcdefgh'[c] + (8 - r);
+
 type PuzzleCtx = {
   puzzle: Puzzle;
   kind: 'daily' | 'practice';
@@ -161,7 +180,9 @@ type CathedralMateApi = {
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
   toggleUI?: (force?: boolean) => void;
   enterMenu?: (kind?: string) => void;
-  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean; hotseat?: boolean }) => void;
+  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean; hotseat?: boolean; duel?: boolean }) => void;
+  duelSelectSpell?: (spell: SpellId | null) => boolean;
+  getDuelState?: () => DuelState;
   startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[] }) => boolean;
   puzzleHint?: (showTarget?: boolean) => string | null;
   puzzleReveal?: () => boolean;
@@ -253,6 +274,13 @@ export default function App() {
   const [update, setUpdate] = useState<{ tag: string; url: string } | null>(null);
   // Hikâye modu
   const [storyCtx, setStoryCtx] = useState<{ realm: number; idx: number } | null>(null);
+  // Büyücü Düellosu: bot seçiminde mod, maç içinde mana/büyü durumu
+  const [duelChoice, setDuelChoice] = useState(() => localStorage.getItem('cm_duel_mode') === '1');
+  const duelChoiceRef = useRef(duelChoice);
+  duelChoiceRef.current = duelChoice;
+  const [duelOn, setDuelOn] = useState(false);
+  const duelOnRef = useRef(false);
+  const [duel, setDuel] = useState<DuelState | null>(null);
   const storyRef = useRef(storyCtx);
   storyRef.current = storyCtx;
   const [storyRealm, setStoryRealm] = useState(0);
@@ -623,7 +651,8 @@ export default function App() {
       else if (d.reason !== 'resign' && d.ply >= 10) gold = LOSS_REWARD;
       if (assisted && outcome !== 'loss') gold = Math.round(gold * ASSIST_PENALTY);
       const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
-      const delta = eloDelta(p.rating, b.elo, score, p.games);
+      // Büyücü Düellosu satranç puanını etkilemez
+      const delta = duelOnRef.current ? 0 : eloDelta(p.rating, b.elo, score, p.games);
       const newRating = Math.max(100, p.rating + delta);
       // Hikâye ilerlemesi
       const sc = storyRef.current;
@@ -669,7 +698,9 @@ export default function App() {
           ply: d.ply,
           clock: Boolean(clockOnRef.current),
           lostQueen: lostQueenRef.current
-        }).filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
+        })
+          .concat(duelOnRef.current && outcome === 'win' ? ['duel-win'] : [])
+          .filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
       updateProfile((prev) => grant({
@@ -788,7 +819,7 @@ export default function App() {
   }, [engineReady, profile.settings.coords]);
 
   // Canlı değerlendirme çubuğu: her hamleden sonra konumu arka planda değerlendirir
-  const evalBarOn = Boolean(profile.settings.evalBar) && screen === 'game' && !isOnline;
+  const evalBarOn = Boolean(profile.settings.evalBar) && screen === 'game' && !isOnline && !duelOn;
   useEffect(() => {
     if (!evalBarOn) return;
     const seq = ++evalSeqRef.current;
@@ -936,6 +967,10 @@ export default function App() {
     gameIdRef.current++;
     // Canlı değerlendirme çubuğu açıkken bot maçları "yardımlı" sayılır
     assistRef.current = !online && !hotseat && Boolean(profileRef.current.settings.evalBar);
+    const duelGame = !online && !story && duelChoiceRef.current;
+    duelOnRef.current = duelGame;
+    setDuelOn(duelGame);
+    setDuel(null);
     setStoryCtx(story);
     storyRef.current = story;
     setEvalNow(null);
@@ -957,9 +992,61 @@ export default function App() {
     screenRef.current = 'game';
     botRef.current = b;
     playerColorRef.current = color;
-    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat });
+    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat, duel: duelGame });
     play('start');
   };
+
+  // Büyücü Düellosu olayları
+  useEffect(() => {
+    const onDuel = (e: Event) => setDuel((e as CustomEvent).detail as DuelState);
+    const onSpell = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      play(d.spell === 'freeze' ? 'freeze' : d.spell === 'shield' ? 'shield' : 'revive');
+      const mine = botRef.current.id === 'hotseat' || d.color === playerColorRef.current;
+      const who = botRef.current.id === 'hotseat' ? (d.color === 'w' ? 'Beyaz' : 'Siyah') : mine ? 'Sen' : botRef.current.name;
+      const where = SQ(d.r, d.c);
+      const suffix = who === 'Sen' ? 'n' : '';
+      const what =
+        d.spell === 'freeze'
+          ? `${where} karesindeki taşı dondurdu${suffix}`
+          : d.spell === 'shield'
+          ? `${where} karesindeki taşa kalkan verdi${suffix}`
+          : `${where} karesine bir piyon diriltti${suffix}`;
+      showToast(`${d.name}: ${who} ${what}`);
+    };
+    const onBroken = () => {
+      if (screenRef.current !== 'game') return;
+      showToast('Büyü bozuldu: hiç hamle bırakmadığı için etkisini yitirdi');
+    };
+    window.addEventListener('cm:duel', onDuel);
+    window.addEventListener('cm:spell', onSpell);
+    window.addEventListener('cm:spell-broken', onBroken);
+    return () => {
+      window.removeEventListener('cm:duel', onDuel);
+      window.removeEventListener('cm:spell', onSpell);
+      window.removeEventListener('cm:spell-broken', onBroken);
+    };
+  }, [showToast]);
+
+  const pickSpell = (id: SpellId) => {
+    const ok = api().duelSelectSpell?.(id);
+    play(ok ? 'click' : 'error');
+  };
+
+  // Büyü kısayolları: 1, 2, 3; Esc hedef seçimini iptal eder
+  useEffect(() => {
+    if (screen !== 'game' || !duelOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      const sp = SPELLS.find((x) => x.key === e.key);
+      if (sp) pickSpell(sp.id);
+      else if (e.key === 'Escape' && duel?.targeting) api().duelSelectSpell?.(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   // ---------------------------------------------------------------------------
   // Bulmacalar
@@ -1671,7 +1758,7 @@ export default function App() {
             <p>
               {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
               meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
-              tematik skinler, başarımlar, günün bulmacası, temaya özel müzik, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, başarımlar, günün bulmacası, temaya özel müzik, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
               olmadan çalışır.
             </p>
             <div className="about-grid">
@@ -1782,6 +1869,29 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              )}
+              <div className="clock-pick mode-pick" id="mode-pick">
+                <span className="clock-pick-label">✦ Mod</span>
+                {([false, true] as const).map((v) => (
+                  <button
+                    key={String(v)}
+                    id={v ? 'mode-duel' : 'mode-classic'}
+                    className={`clock-opt ${duelChoice === v ? 'active' : ''}`}
+                    onClick={() => {
+                      play('click');
+                      setDuelChoice(v);
+                      localStorage.setItem('cm_duel_mode', v ? '1' : '0');
+                    }}
+                  >
+                    {v ? 'Büyücü Düellosu' : 'Klasik'}
+                  </button>
+                ))}
+              </div>
+              {duelChoice && (
+                <div className="mode-note">
+                  Her hamle mana verir, taş almak bir mana daha. Hamlenden önce bir büyü yapabilirsin: Kalkan, Buz Mührü, Diriliş. Satranç puanını
+                  etkilemez.
+                </div>
               )}
               <div className="clock-pick" id="clock-pick">
                 <span className="clock-pick-label">⏱ Süre</span>
@@ -2595,6 +2705,7 @@ export default function App() {
             <div className="pc-info">
               <div className="pc-name">
                 {nameOf(oppColor)} {!isHotseat && <span className="pc-elo">({bot.elo})</span>}
+                {duelOn && duel && <span className="pc-mana" title="Mana">◆ {duel.mana[oppColor]}</span>}
                 {thinking && (
                   <span className="thinking-dots">
                     <i />
@@ -2663,6 +2774,7 @@ export default function App() {
             <div className="pc-info">
               <div className="pc-name">
                 {nameOf(playerColor)} {!isHotseat && <span className="pc-elo">({profile.rating})</span>}
+                {duelOn && duel && <span className="pc-mana" title="Mana">◆ {duel.mana[playerColor]}</span>}
               </div>
               <div className="pc-captured" id="captured-tray">
                 {capturedBy[playerColor].map((t, i) => (
@@ -2680,6 +2792,50 @@ export default function App() {
         )}
 
         <div id="hud-bottom">
+          {screen === 'game' && duelOn && duel && duel.active && (() => {
+            const side: 'w' | 'b' = isHotseat ? duel.turn : playerColor;
+            const myTurn = duel.turn === side && !result && !thinking;
+            const mana = duel.mana[side];
+            return (
+              <div className={`spell-bar ${myTurn ? '' : 'waiting'}`} id="spell-bar">
+                <div className="mana-row" title={`Mana: ${mana}/${duel.max}`}>
+                  {isHotseat && <span className="mana-side">{side === 'w' ? 'Beyaz' : 'Siyah'}</span>}
+                  {Array.from({ length: duel.max }).map((_, i) => (
+                    <i key={i} className={i < mana ? 'full' : ''} />
+                  ))}
+                  <span className="mana-num" id="mana-num">{mana}</span>
+                </div>
+                <div className="spell-row">
+                  {SPELLS.map((sp) => {
+                    const can = myTurn && !duel.cast && mana >= sp.cost && (sp.id !== 'revive' || duel.canRevive[side]);
+                    return (
+                      <button
+                        key={sp.id}
+                        id={`spell-${sp.id}`}
+                        className={`spell-btn ${sp.id} ${duel.targeting === sp.id ? 'targeting' : ''}`}
+                        disabled={!can && duel.targeting !== sp.id}
+                        title={`${sp.name} (${sp.cost} mana, kısayol ${sp.key}): ${sp.desc}`}
+                        onClick={() => pickSpell(sp.id)}
+                      >
+                        <span className="spell-icon">{sp.icon}</span>
+                        <span className="spell-name">{sp.name}</span>
+                        <span className="spell-cost">{sp.cost}◆</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="spell-hint">
+                  {duel.targeting
+                    ? 'Hedef kareyi tahtada seç (iptal: Esc)'
+                    : duel.cast && myTurn
+                    ? 'Büyünü yaptın, şimdi hamleni oyna'
+                    : myTurn
+                    ? 'Hamlenden önce bir büyü yapabilirsin (1, 2, 3)'
+                    : 'Rakibin sırası'}
+                </div>
+              </div>
+            );
+          })()}
           <div className="hint-pill" id="controls-hint">
             <strong>Kontroller:</strong> Taşa tıkla, sonra hedef kareye • Sol sürükle: döndür • Sağ tık: kare işaretle • Tahtada sağ sürükle: ok çiz, boşlukta: kaydır • Tekerlek:
             yakınlaş • WASD + R/F: serbest kamera • H: arayüzü gizle
@@ -2816,7 +2972,7 @@ export default function App() {
                   <small>Berk Elmalı mühürlü kartı kaydet ya da panoya kopyala</small>
                 </button>
               )}
-              {moves.length >= 2 && (
+              {moves.length >= 2 && !duelOn && (
                 <button className="analyze-btn" id="btn-analyze" onClick={runAnalysis}>
                   <span>🔍</span> Maçı Analiz Et
                   <small>İsabet yüzdesi, hata listesi ve anlatıcı yorumu (çevrimdışı)</small>
@@ -2889,9 +3045,11 @@ export default function App() {
                 <button className="modal-btn" onClick={() => setShowResult(false)}>
                   Tahtayı İncele
                 </button>
-                <button className="modal-btn" id="btn-pgn" onClick={onCopyPgn}>
-                  PGN Kopyala
-                </button>
+                {!duelOn && (
+                  <button className="modal-btn" id="btn-pgn" onClick={onCopyPgn}>
+                    PGN Kopyala
+                  </button>
+                )}
                 <button className="modal-btn ghost" onClick={goMenu}>
                   Ana Menü
                 </button>

@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v1.9.0 (17 Aralık 2026)
+Son güncelleme: v2.0.0 (18 Aralık 2026)
 
 ---
 
@@ -54,7 +54,8 @@ Son güncelleme: v1.9.0 (17 Aralık 2026)
 - **+** 6 bot, kişilikleri ve sözleriyle (v1.1)
 - **+** Aynı ekranda 2 kişi (v1.6)
 - **+** Hikâye modu "Dört Diyarın Ustası": Mısır, Viking, Japon ve Maya diyarları, 12 rakip, diyar sonunda tema ödülü (v1.7)
-- **Büyücü Düellosu:** mana ve büyüler. Bir sonraki büyük paket (v2.0 adayı; motor tarafı yarım hâliyle saklandı).
+- **+** **Büyücü Düellosu:** her hamle mana verir, taş almak bir mana daha (en fazla 7). Hamleden önce bir büyü: Kraliyet Kalkanı (2), Buz Mührü (3), Diriliş (4). Botlar da büyü kullanır. Büyüyle mat ya da pat yapılamaz, öyle bir büyü bozulur. Bota karşı ve aynı ekranda 2 kişi oynanır, satranç puanını etkilemez. Yeni başarım: Büyü Ustası. (v2.0)
+- Büyücü Düellosu'nu online maça taşımak (büyülerin de ağdan gönderilmesi)
 - **Katedral Mührü (roguelike mod):** her maç başında 3 ründen birini seçme. Örnekler: Gölge Piyonu, Buz Mührü, Kraliyet Kalkanı. Büyücü Düellosu ile birlikte tasarlanabilir.
 - Savaş Sisi (Fog of War): yalnızca kendi taşlarının gördüğü kareler aydınlık, gerisi sis
 - Atomik satranç: taş alınca 3×3 alan patlar. Mevcut taş parçalanma efekti burada kullanılabilir.

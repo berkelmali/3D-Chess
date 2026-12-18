@@ -860,7 +860,20 @@ export function findBestMove(req, level) {
       pos.hist1.push(hp.h1); pos.hist2.push(hp.h2);
     }
   }
-  const rootMoves = pos.legalMoves();
+  let rootMoves = pos.legalMoves();
+  // Büyücü Düellosu: donmuş taşlar oynayamaz, kalkanlı taşlar alınamaz (yalnızca bu hamle için)
+  const frozen = Array.isArray(req.frozen) ? req.frozen : [];
+  const shielded = Array.isArray(req.shielded) ? req.shielded : [];
+  if (frozen.length || shielded.length) {
+    const limited = rootMoves.filter((m) => {
+      const from = m & 127, to = (m >> 7) & 127;
+      if (frozen.some((s) => s.r * 16 + s.c === from)) return false;
+      if (shielded.some((s) => s.r * 16 + s.c === to)) return false;
+      if (((m >> 14) & F_EP) && shielded.some((s) => s.r * 16 + s.c === ((from & 0x70) | (to & 7)))) return false;
+      return true;
+    });
+    if (limited.length) rootMoves = limited;
+  }
   if (rootMoves.length === 0) return null;
   if (rootMoves.length === 1) return { ...decodeMove(rootMoves[0]), score: 0, depth: 0 };
 
