@@ -53,6 +53,9 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'puzzle-first', icon: '🧩', name: 'İlk Bilmece', desc: 'Günün bulmacasını ilk kez çöz.', reward: 20, tier: 'bronz' },
   { id: 'puzzle-streak-7', icon: '🔥', name: 'Yedi Mühür', desc: 'Günün bulmacasını 7 gün art arda çöz.', reward: 80, tier: 'altin' },
   { id: 'duel-win', icon: '🪄', name: 'Büyü Ustası', desc: 'Büyücü Düellosu modunda bir botu yen.', reward: 50, tier: 'gumus' },
+  { id: 'rush-10', icon: '⛓️', name: 'Zindan Fatihi', desc: 'Taktik Zindanı\'nda tek turda 10 bulmaca çöz.', reward: 60, tier: 'gumus' },
+  { id: 'brilliant', icon: '💎', name: 'Parlak Zihin', desc: 'Bir maçta parlak (!!) bir taş fedası yap.', reward: 40, tier: 'gumus' },
+  { id: 'variant-win', icon: '🌀', name: 'Kural Bükücü', desc: 'Chess960, Sunak Hâkimiyeti, Atomik ya da Savaş Sisi modunda bir botu yen.', reward: 40, tier: 'gumus' },
   { id: 'puzzle-50', icon: '📜', name: 'Bilmeceler Kitabı', desc: 'Toplam 50 bulmaca çöz.', reward: 60, tier: 'gumus' }
 ];
 

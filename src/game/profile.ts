@@ -64,10 +64,13 @@ export type PuzzleStats = {
   days: Record<string, 'clean' | 'solved' | 'revealed'>;
   /** Son alıştırma bulmacaları (tekrar gelmesin diye) */
   recent: string[];
+  /** Taktik Zindanı: en yüksek skor ve oynanan tur */
+  rushBest: number;
+  rushRuns: number;
 };
 
 export function defaultPuzzleStats(): PuzzleStats {
-  return { streak: 0, best: 0, lastDaily: '', solved: 0, days: {}, recent: [] };
+  return { streak: 0, best: 0, lastDaily: '', solved: 0, days: {}, recent: [], rushBest: 0, rushRuns: 0 };
 }
 
 const GUEST_KEY = 'cathedral_mate_profile_v1';
@@ -133,7 +136,9 @@ function normalizePuzzles(p: Partial<PuzzleStats> | undefined): PuzzleStats {
     lastDaily: typeof p.lastDaily === 'string' ? p.lastDaily : '',
     solved: Math.max(0, Number(p.solved) || 0),
     days,
-    recent: Array.isArray(p.recent) ? p.recent.filter((x) => typeof x === 'string').slice(-40) : []
+    recent: Array.isArray(p.recent) ? p.recent.filter((x) => typeof x === 'string').slice(-40) : [],
+    rushBest: Math.max(0, Number(p.rushBest) || 0),
+    rushRuns: Math.max(0, Number(p.rushRuns) || 0)
   };
 }
 

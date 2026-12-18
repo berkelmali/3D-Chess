@@ -34,6 +34,49 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
 ]);
 
+// Davet bağlantısı: cathedralmate://join/KOD. Oyun kapalıysa bağlantı oyunu açar ve odaya katılır;
+// açıksa aynı pencereye iletilir (ikinci kopya açılmaz).
+const LINK_SCHEME = 'cathedralmate';
+function linkCode(argv) {
+  for (const a of argv || []) {
+    const m = /^cathedralmate:\/\/join\/([A-Za-z0-9]{5})/i.exec(String(a));
+    if (m) return m[1].toUpperCase();
+  }
+  return null;
+}
+let mainWindow = null;
+let startCode = linkCode(process.argv);
+function sendLink(code) {
+  if (!code || !mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  mainWindow.webContents
+    .executeJavaScript(`window.dispatchEvent(new CustomEvent('cm:deeplink', { detail: ${JSON.stringify(code)} }))`)
+    .catch(() => {});
+}
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => sendLink(linkCode(argv)));
+}
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  const code = linkCode([url]);
+  if (mainWindow) sendLink(code);
+  else startCode = code;
+});
+try {
+  // Taşınabilir exe her açılışta geçici klasöre açılır: kayıt asıl exe dosyasına yapılır
+  const exe = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) app.setAsDefaultProtocolClient(LINK_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+  } else if (exe) app.setAsDefaultProtocolClient(LINK_SCHEME, exe, []);
+  else app.setAsDefaultProtocolClient(LINK_SCHEME);
+} catch (err) {
+  console.error('Bağlantı türü kaydedilemedi:', err);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1600,
@@ -66,7 +109,12 @@ function createWindow() {
     if (input.key === 'F12') { win.webContents.toggleDevTools(); event.preventDefault(); }
   });
 
-  win.loadURL('app://game/index.html');
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
+  win.loadURL('app://game/index.html' + (startCode ? `#join=${startCode}` : ''));
+  startCode = null;
 }
 
 app.whenReady().then(() => {

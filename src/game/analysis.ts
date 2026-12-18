@@ -13,7 +13,7 @@ export type EvalResult = {
   terminal: boolean;
 };
 
-export type MoveClass = 'best' | 'excellent' | 'good' | 'inaccuracy' | 'mistake' | 'blunder' | 'book';
+export type MoveClass = 'brilliant' | 'best' | 'excellent' | 'good' | 'inaccuracy' | 'mistake' | 'blunder' | 'book';
 
 export type AnalyzedMove = {
   ply: number;
@@ -36,6 +36,7 @@ export type Analysis = {
 };
 
 export const CLASS_INFO: Record<MoveClass, { label: string; icon: string; color: string }> = {
+  brilliant: { label: 'Parlak', icon: '!!', color: '#1fbfa5' },
   best: { label: 'En iyi', icon: '★', color: '#81b64c' },
   excellent: { label: 'Mükemmel', icon: '!', color: '#96bc4b' },
   good: { label: 'İyi', icon: '✓', color: '#97af8b' },
@@ -71,6 +72,34 @@ function classify(loss: number, isBest: boolean, ply: number): MoveClass {
   if (loss <= 120) return 'inaccuracy';
   if (loss <= 260) return 'mistake';
   return 'blunder';
+}
+
+const SAC_VALUE: Record<string, number> = { pawn: 100, knight: 320, bishop: 330, rook: 500, queen: 900, king: 0 };
+
+/**
+ * Taş fedası mı? Piyon dışı bir taş, alınabileceği bir kareye gider ve alındığında en az ~2 piyonluk
+ * malzeme verilmiş olur (aldığı taş düşülerek). Parlak (!!) hamle sınıfı için kullanılır.
+ */
+export function isSacrifice(
+  req: PosReq,
+  mv: { fromR: number; fromC: number; toR: number; toC: number },
+  legalAfter: (cells: Cells, turn: 'w' | 'b') => { fromR: number; fromC: number; toR: number; toC: number }[]
+) {
+  const piece = req.cells[mv.fromR]?.[mv.fromC];
+  if (!piece || piece.type === 'pawn' || piece.type === 'king') return false;
+  const taken = req.cells[mv.toR]?.[mv.toC];
+  const gain = taken ? SAC_VALUE[taken.type] || 0 : 0;
+  if (SAC_VALUE[piece.type] - gain < 200) return false;
+  const next = req.cells.map((row) => row.map((p) => (p ? { ...p } : null))) as Cells;
+  next[mv.toR][mv.toC] = { ...piece, hasMoved: true };
+  next[mv.fromR][mv.fromC] = null;
+  const opp = req.turn === 'w' ? 'b' : 'w';
+  return legalAfter(next, opp).some((m) => m.toR === mv.toR && m.toC === mv.toC);
+}
+
+/** Parlak hamle: en iyi (ya da çok yakın) bir fedadır ve hamleden sonra pozisyon kaybedilmiş değildir. */
+export function isBrilliant(loss: number, sacrifice: boolean, winBeforeMover: number, winAfterMover: number) {
+  return sacrifice && loss <= 15 && winAfterMover >= 45 && winBeforeMover <= 97;
 }
 
 function fmtEval(cp: number, mate: number | null) {
@@ -176,6 +205,8 @@ function narrate(moves: AnalyzedMove[], evals: number[], playerColor: 'w' | 'b',
       lines.push(`${moveNo(m.ply)} ${m.san} küçük bir hataydı.${alt}`);
     }
   }
+  const brill = moves.find((m) => m.cls === 'brilliant');
+  if (brill) lines.push(`${moveNo(brill.ply)} ${brill.san}!! parlak bir fedaydı: ${me(brill.color) === 'Sen' ? 'taşını verdin ama' : me(brill.color) + ' taşını verdi ama'} pozisyon daha da güçlendi.`);
   const mine = moves.filter((m) => m.color === playerColor);
   const myBest = best.filter((m) => m.color === playerColor);
   if (myBest.length >= 3) {
@@ -211,7 +242,9 @@ export async function analyzeGame(
   }
   const evalCp = evals.map((e) => clampEval(e.score));
   const moves: AnalyzedMove[] = [];
-  const emptyCounts = (): Record<MoveClass, number> => ({ best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 });
+  const { legalMoveList } = await import('./chessAI.js');
+  const legalAfter = (cells: Cells, turn: 'w' | 'b') => legalMoveList(cells, turn, null);
+  const emptyCounts = (): Record<MoveClass, number> => ({ brilliant: 0, best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 });
   const counts = { w: emptyCounts(), b: emptyCounts() };
   const accSum = { w: 0, b: 0 };
   const accN = { w: 0, b: 0 };
@@ -225,9 +258,10 @@ export async function analyzeGame(
     const bm = evals[i].best;
     const mv = pos.move as unknown as { fromR: number; fromC: number; toR: number; toC: number };
     const isBest = Boolean(bm && mv && bm.fromR === mv.fromR && bm.fromC === mv.fromC && bm.toR === mv.toR && bm.toC === mv.toC);
-    const cls = classify(loss, isBest, i);
     const wb = winPercent(sgn * before);
     const wa = winPercent(sgn * after);
+    let cls = classify(loss, isBest, i);
+    if (cls !== 'book' && mv && isBrilliant(loss, isSacrifice(pos, mv, legalAfter), wb, wa)) cls = 'brilliant';
     const acc = moveAccuracy(wb, wa);
     accSum[color] += acc;
     accN[color] += 1;

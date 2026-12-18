@@ -107,6 +107,27 @@ export function practicePuzzle(rating: number, recent: string[] = [], dailyId?: 
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/** Taktik Zindanı: süre, can ve zorluk artışı */
+export const RUSH_SECONDS = 180;
+export const RUSH_LIVES = 3;
+export const RUSH_START_RATING = 700;
+export const RUSH_STEP = 75;
+export const RUSH_GOLD_PER = 3;
+export function rushPuzzle(rating: number, seen: string[]): Puzzle {
+  const all = allPuzzles();
+  const avoid = new Set(seen);
+  // hedef puanın biraz üstünde/altında, kısa bulmacalar (en fazla 3 oyuncu hamlesi)
+  let window = 60;
+  let pool: Puzzle[] = [];
+  while (pool.length < 8 && window < 3000) {
+    pool = all.filter((p) => Math.abs(p.rating - rating) <= window && !avoid.has(p.id) && p.moves.length <= 6);
+    window *= 2;
+  }
+  if (!pool.length) pool = all.filter((p) => !avoid.has(p.id));
+  if (!pool.length) pool = all;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
 const THEME_TR: Record<string, string> = {
   mate: 'Mat',
   mateIn1: '1 hamlede mat',

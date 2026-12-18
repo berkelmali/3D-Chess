@@ -78,7 +78,7 @@ function tone(c: AudioContext, t: number, freq: number, dur: number, gain: numbe
   osc.stop(t + dur + 0.05);
 }
 
-export type Sfx = 'move' | 'capture' | 'castle' | 'check' | 'start' | 'win' | 'lose' | 'draw' | 'coin' | 'click' | 'error' | 'promote' | 'freeze' | 'shield' | 'revive';
+export type Sfx = 'move' | 'capture' | 'castle' | 'check' | 'start' | 'win' | 'lose' | 'draw' | 'coin' | 'click' | 'error' | 'promote' | 'freeze' | 'shield' | 'revive' | 'boom';
 
 export function play(kind: Sfx) {
   if (!enabled) return;
@@ -128,6 +128,12 @@ export function play(kind: Sfx) {
       break;
     case 'error':
       tone(c, t, 220, 0.18, 0.25, 'square');
+      break;
+    case 'boom':
+      // atomik patlama: derin gümleme ve dağılan kıymıklar
+      knock(c, t, 90, 0.6, 1.6);
+      knock(c, t + 0.02, 180, 0.4, 1.2);
+      [3200, 2400, 4100].forEach((f, i) => knock(c, t + 0.05 + i * 0.04, f, 0.12, 0.35));
       break;
     case 'freeze':
       // buz: tiz, cam gibi inen tınılar
