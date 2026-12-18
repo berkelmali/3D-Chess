@@ -464,7 +464,8 @@ export const REASON_TEXT: Record<string, string> = {
   material: 'Yetersiz taş',
   resign: 'Teslim oldu',
   abandon: 'Rakip maçtan ayrıldı',
-  timeout: 'Süre doldu'
+  timeout: 'Süre doldu',
+  agreement: 'Anlaşmalı beraberlik'
 };
 
 /** Süre kontrolleri: base dakika, inc saniye */

@@ -2474,7 +2474,7 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 
 /* Online maç: ipucu ve geri al yok, kalan 3 düğme satırı doldurur */
 .action-row.online {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
 }
 .act-btn[hidden] {
   display: none;
@@ -2634,3 +2634,21 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
   0%, 100% { box-shadow: 0 0 0 rgba(180, 140, 255, 0); }
   50% { box-shadow: 0 0 14px rgba(180, 140, 255, 0.7); }
 }
+
+/* ---------- Online: beraberlik teklifi (v2.1) ---------- */
+.offer-pill {
+  position: fixed;
+  top: 130px;
+  left: calc((100vw - 360px) / 2);
+  transform: translateX(-50%);
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(20, 40, 70, 0.94);
+  border: 1px solid var(--accent-blue);
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+.offer-pill.mine { background: rgba(20, 30, 45, 0.85); border-color: var(--line); font-weight: 500; color: var(--muted); }

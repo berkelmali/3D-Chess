@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v2.0.0 (18 Aralık 2026)
+Son güncelleme: v2.1.0 (18 Aralık 2026)
 
 ---
 
@@ -91,9 +91,10 @@ Son güncelleme: v2.0.0 (18 Aralık 2026)
 - **+** Bağlantı kopunca 60 saniye bekleme, dönmezse maçın kazanılması (v1.2)
 - **+** Online maçta terfi taşının da gönderilmesi (v1.6)
 - **~** Uzaktan gelen hamleler istemcide kurallara göre kontrol ediliyor, uymayan hamle uyarı veriyor (v1.2). Sunucu taraflı hakem doğrulaması yok.
-- Online satranç saati ve saat senkronu (`turnExpiresAt` bitiş zamanı, gecikme telafisi)
-- Beraberlik teklifi ve dostluk maçlarında geri alma isteği
-- Tek tıkla rövanş (renkler otomatik değişir)
+- **+** Online satranç saati: oda kurarken 1 dk, 3+2 ya da 10 dk seçilir. Süreler hamlelerin sunucu zamanından hesaplanır, iki oyuncuda aynı görünür; süresi biten kaybeder. (v2.1)
+- **+** Online beraberlik teklifi: kabul et / reddet, hamle yapmak teklifi reddetmek sayılır (v2.1)
+- Dostluk maçlarında geri alma isteği
+- **+** Tek tıkla rövanş: iki oyuncu da isteyince renkleri değişmiş yeni oda kendiliğinden kurulur, aynı süreyle (v2.1)
 - Davet linkiyle maç
 - Hızlı eşleşme (matchmaking)
 - Arkadaş listesi

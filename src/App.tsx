@@ -28,7 +28,7 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -170,7 +170,19 @@ type GameResult = {
 
 type OnlineModule = typeof import('./game/online');
 type AccountModule = typeof import('./game/account');
-type OnlineSession = { code: string; uid: string; color: 'w' | 'b'; unsubs: (() => void)[] };
+type OnlineSession = {
+  code: string;
+  uid: string;
+  color: 'w' | 'b';
+  unsubs: (() => void)[];
+  /** odayı kuran mı (rövanş odasını o kurar) */
+  host: boolean;
+  clock: { base: number; inc: number } | null;
+  /** hamle sırasına göre sunucu zamanları (ms) */
+  ts: number[];
+  /** rövanş için yeni oda kuruluyor/katılınıyor */
+  rematchBusy?: boolean;
+};
 const ONLINE_WIN_REWARD = 60;
 const ONLINE_DRAW_REWARD = 25;
 
@@ -312,6 +324,13 @@ export default function App() {
   const [mpBusy, setMpBusy] = useState<string | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
   const [mpColor, setMpColor] = useState<'w' | 'random' | 'b'>('random');
+  const [mpClock, setMpClock] = useState('none');
+  // Online: beraberlik teklifi ve rövanş
+  const [drawOffer, setDrawOffer] = useState<{ mine: boolean; ply: number } | null>(null);
+  const lastOfferPlyRef = useRef(-10);
+  const drawOfferRef = useRef(drawOffer);
+  drawOfferRef.current = drawOffer;
+  const [rematch, setRematch] = useState<{ me: boolean; opp: boolean }>({ me: false, opp: false });
   const [oppOffline, setOppOffline] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
   const isOnline = bot.id === 'online';
@@ -560,7 +579,7 @@ export default function App() {
         return next;
       });
       const co = clockOnRef.current;
-      if (co && co.inc > 0 && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
+      if (co && co.inc > 0 && !onlineRef.current && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
       if (botRef.current.id !== 'hotseat') {
         if (d.color !== playerColorRef.current && d.capturedType === 'queen') lostQueenRef.current = true;
         if (d.color === playerColorRef.current) {
@@ -573,6 +592,10 @@ export default function App() {
         }
       }
       const sess = onlineRef.current;
+      if (sess && onlineModRef.current && d.color === sess.color && drawOfferRef.current && !drawOfferRef.current.mine) {
+        // rakibin teklifine hamleyle cevap vermek teklifi reddetmektir
+        onlineModRef.current.clearOffer(sess.code);
+      }
       if (sess && onlineModRef.current && d.color === sess.color) {
         onlineModRef.current
           .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c], d.promotionType)
@@ -796,6 +819,37 @@ export default function App() {
       const now = performance.now();
       const dt = now - last;
       last = now;
+      const sess = onlineRef.current;
+      if (sess && sess.clock && onlineModRef.current) {
+        // Online: süreler sunucu zamanlı hamle kayıtlarından hesaplanır, iki oyuncuda da aynı çıkar.
+        // Her iki tarafın ilk hamlesi süreden yemez; artış 3. yarım hamleden itibaren eklenir.
+        const ts = sess.ts;
+        const base = sess.clock.base * 60000;
+        const inc = sess.clock.inc * 1000;
+        const left = { w: base, b: base };
+        let n = 0;
+        while (n < ts.length && typeof ts[n] === 'number') n++;
+        for (let i = 2; i < n; i++) {
+          const side = i % 2 === 0 ? 'w' : 'b';
+          left[side] -= ts[i] - ts[i - 1];
+          left[side] += inc;
+        }
+        const st = api().getGameState?.();
+        if (!st || !st.gameActive || st.gameOver) return;
+        const toMove: 'w' | 'b' = n % 2 === 0 ? 'w' : 'b';
+        if (n >= 2) left[toMove] -= onlineModRef.current.serverNow() - ts[n - 1];
+        clockRef.current = { w: Math.max(0, left.w), b: Math.max(0, left.b) };
+        setClockView({ ...clockRef.current });
+        // Süre bitti: süresi biten kendi saatini hemen, rakip ise 1,5 sn gecikme payıyla bildirir
+        const grace = toMove === sess.color ? 0 : 1500;
+        if (n >= 2 && left[toMove] <= -grace && st.currentTurn === toMove) {
+          window.clearInterval(id);
+          const opp = toMove === 'w' ? 'b' : 'w';
+          const oppCanMate = st.cells.some((row) => row.some((p) => p && p.color === opp && p.type !== 'king'));
+          api().endGameRemote?.({ result: oppCanMate ? opp : 'draw', reason: 'timeout' });
+        }
+        return;
+      }
       const st = api().getGameState?.();
       if (!st || !st.gameActive || st.gameOver || st.ply < 2 || st.animating) return;
       const side = st.currentTurn;
@@ -956,8 +1010,11 @@ export default function App() {
     if (!online) cleanupOnline();
     const hotseat = b.id === 'hotseat';
     const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
-    const cfg = online ? null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
+    const cfg = online ? onlineRef.current?.clock || null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
     const clk = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+    setDrawOffer(null);
+    lastOfferPlyRef.current = -10;
+    setRematch({ me: false, opp: false });
     clockRef.current = clk ? { w: clk.base * 60000, b: clk.base * 60000 } : { w: 0, b: 0 };
     setClockView({ ...clockRef.current });
     setClockOn(clk);
@@ -1276,7 +1333,27 @@ export default function App() {
     return onlineModRef.current;
   };
 
-  const startOnlineGame = (mod: OnlineModule, code: string, uid: string, color: 'w' | 'b', oppName: string, oppRating: number) => {
+  const startOnlineGame = (
+    mod: OnlineModule,
+    code: string,
+    uid: string,
+    color: 'w' | 'b',
+    oppName: string,
+    oppRating: number,
+    host = false,
+    clock: { base: number; inc: number } | null = null
+  ) => {
+    // önceki oturumun (ör. rövanştan önceki odanın) dinleyicilerini kapat
+    const prevSess = onlineRef.current;
+    if (prevSess && prevSess.code !== code) {
+      prevSess.unsubs.forEach((u) => {
+        try {
+          u();
+        } catch (e) {}
+      });
+      mod.leaveRoom(prevSess.code, prevSess.uid);
+    }
+    mod.watchServerOffset();
     const opp: Bot = {
       id: 'online',
       level: 0,
@@ -1289,12 +1366,13 @@ export default function App() {
       quote: '',
       description: ''
     };
-    const sess: OnlineSession = { code, uid, color, unsubs: [] };
+    const sess: OnlineSession = { code, uid, color, unsubs: [], host, clock: clock && clock.base > 0 ? clock : null, ts: [] };
     onlineRef.current = sess;
     setMpError(null);
     startGame(opp, color, true);
     sess.unsubs.push(
-      mod.watchMoves(code, (_i, mv) => {
+      mod.watchMoves(code, (i, mv) => {
+        if (typeof mv.ts === 'number') sess.ts[i] = mv.ts;
         if (mv.by === uid) return;
         api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1], mv.p);
       })
@@ -1306,11 +1384,97 @@ export default function App() {
           api().endGameRemote?.({ result: room.result.result, reason: room.result.reason });
         }
         const oppUid = room.hostUid === uid ? room.guestUid : room.hostUid;
+        // beraberlik teklifi
+        setDrawOffer(room.offer && !room.result ? { mine: room.offer.by === uid, ply: room.offer.ply } : null);
+        // rövanş
+        const rm = room.rematch || {};
+        setRematch({ me: Boolean(rm[uid]), opp: Boolean(oppUid && rm[oppUid]) });
+        if (room.result && oppUid && rm[uid] && rm[oppUid] && !sess.rematchBusy) {
+          if (sess.host && !room.next) {
+            sess.rematchBusy = true;
+            startRematchAsHost(mod, sess, room);
+          } else if (!sess.host && room.next) {
+            sess.rematchBusy = true;
+            const p = profileRef.current;
+            mod
+              .joinRoom(room.next, p.name, p.rating)
+              .then((j) => {
+                play('start');
+                startOnlineGame(mod, j.code, j.uid, j.color, j.room.hostName || 'Rakip', j.room.hostRating || 800, false, j.room.clock || null);
+              })
+              .catch((e) => {
+                sess.rematchBusy = false;
+                setMpError(mod.friendlyError(e));
+              });
+          }
+        }
         const present = oppUid ? room.presence?.[oppUid] : undefined;
         if (present === false) setOppOffline((prev) => prev ?? Date.now());
         else setOppOffline(null);
       })
     );
+  };
+
+  // Rövanş: iki taraf da isteyince oda sahibi renkleri değişmiş yeni bir oda kurar, eski odaya kodunu yazar
+  const startRematchAsHost = async (mod: OnlineModule, sess: OnlineSession, room: { hostColor: 'w' | 'b'; clock?: { base: number; inc: number } }) => {
+    try {
+      const p = profileRef.current;
+      const newColor: 'w' | 'b' = sess.color === 'w' ? 'b' : 'w';
+      const clock = room.clock || null;
+      const { code, uid, color } = await mod.createRoom(p.name, p.rating, newColor, clock);
+      await mod.setNextRoom(sess.code, code);
+      let started = false;
+      const unsub = mod.watchRoom(code, (r) => {
+        if (started || !r) return;
+        if (r.guestUid && r.status === 'playing') {
+          started = true;
+          unsub();
+          play('start');
+          startOnlineGame(mod, code, uid, color, r.guestName || 'Rakip', r.guestRating || 800, true, clock);
+        }
+      });
+      sess.unsubs.push(unsub);
+    } catch (e) {
+      sess.rematchBusy = false;
+      setMpError(mod.friendlyError(e));
+    }
+  };
+
+  const onOfferDraw = () => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod || result) return;
+    const ply = moves.length;
+    if (drawOffer?.mine || ply - lastOfferPlyRef.current < 2) {
+      showToast('Yeni bir teklif için birkaç hamle beklemelisin');
+      return play('error');
+    }
+    lastOfferPlyRef.current = ply;
+    play('click');
+    mod.offerDraw(sess.code, sess.uid, ply).then(
+      () => showToast('Beraberlik teklif edildi'),
+      () => showToast('Teklif gönderilemedi')
+    );
+  };
+  const onAnswerDraw = (accept: boolean) => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod) return;
+    play('click');
+    mod.clearOffer(sess.code);
+    setDrawOffer(null);
+    if (accept) api().endGameRemote?.({ result: 'draw', reason: 'agreement' });
+  };
+  const onRematch = () => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod) return;
+    play('click');
+    setRematch((r) => ({ ...r, me: true }));
+    mod.requestRematch(sess.code, sess.uid).catch(() => {
+      setRematch((r) => ({ ...r, me: false }));
+      setMpError('Rövanş isteği gönderilemedi. Veritabanı kurallarının güncel olduğundan emin ol.');
+    });
   };
 
   const createOnlineRoom = async () => {
@@ -1319,10 +1483,12 @@ export default function App() {
     try {
       const mod = await loadOnline();
       const p = profileRef.current;
-      const { code, uid, color } = await mod.createRoom(p.name, p.rating, mpColor);
+      const cfg = CLOCKS.find((c) => c.id === mpClock);
+      const clock = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+      const { code, uid, color } = await mod.createRoom(p.name, p.rating, mpColor, clock);
       setMpCode(code);
       setMpView('waiting');
-      const sess: OnlineSession = { code, uid, color, unsubs: [] };
+      const sess: OnlineSession = { code, uid, color, unsubs: [], host: true, clock, ts: [] };
       onlineRef.current = sess;
       let started = false;
       const unsub = mod.watchRoom(code, (room) => {
@@ -1332,11 +1498,12 @@ export default function App() {
           unsub();
           sess.unsubs = [];
           play('start');
-          startOnlineGame(mod, code, uid, color, room.guestName || 'Rakip', room.guestRating || 800);
+          startOnlineGame(mod, code, uid, color, room.guestName || 'Rakip', room.guestRating || 800, true, clock);
         }
       });
       sess.unsubs.push(unsub);
     } catch (e) {
+      console.warn('Online hata:', e);
       const mod = onlineModRef.current;
       setMpError(mod ? mod.friendlyError(e) : String(e));
     } finally {
@@ -1351,8 +1518,9 @@ export default function App() {
       const mod = await loadOnline();
       const p = profileRef.current;
       const { code, uid, color, room } = await mod.joinRoom(joinInput, p.name, p.rating);
-      startOnlineGame(mod, code, uid, color, room.hostName || 'Rakip', room.hostRating || 800);
+      startOnlineGame(mod, code, uid, color, room.hostName || 'Rakip', room.hostRating || 800, false, room.clock || null);
     } catch (e) {
+      console.warn('Online hata:', e);
       const mod = onlineModRef.current;
       setMpError(mod ? mod.friendlyError(e) : String(e));
     } finally {
@@ -2538,6 +2706,22 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+                <div className="clock-pick" id="mp-clock-pick">
+                  <span className="clock-pick-label">⏱ Süre</span>
+                  {CLOCKS.map((c) => (
+                    <button
+                      key={c.id}
+                      id={`mp-clock-${c.id.replace('+', '-')}`}
+                      className={`clock-opt ${mpClock === c.id ? 'active' : ''}`}
+                      onClick={() => {
+                        play('click');
+                        setMpClock(c.id);
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
                 <button className="play-btn" id="btn-create-room" onClick={createOnlineRoom} disabled={!!mpBusy}>
                   Oda Kur
                 </button>
@@ -2746,6 +2930,11 @@ export default function App() {
             <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline} hidden={isOnline}>
               <span>↶</span>Geri Al
             </button>
+            {isOnline && (
+              <button className="act-btn" id="btn-offer-draw" onClick={onOfferDraw} title="Beraberlik teklif et" disabled={!!result || Boolean(drawOffer?.mine)}>
+                <span>½</span>Berabere
+              </button>
+            )}
             <button
               className="act-btn danger"
               id="btn-resign"
@@ -2877,6 +3066,20 @@ export default function App() {
           </div>
         )}
         {isOnline && mpError && screen === 'game' && !result && <div className="disconnect-pill">{mpError}</div>}
+        {isOnline && drawOffer && !drawOffer.mine && !result && screen === 'game' && (
+          <div className="offer-pill" id="draw-offer">
+            <span>½ {bot.name} beraberlik teklif ediyor</span>
+            <button className="small-btn" id="btn-draw-accept" onClick={() => onAnswerDraw(true)}>
+              Kabul et
+            </button>
+            <button className="small-btn ghost" id="btn-draw-decline" onClick={() => onAnswerDraw(false)}>
+              Reddet
+            </button>
+          </div>
+        )}
+        {isOnline && drawOffer && drawOffer.mine && !result && screen === 'game' && (
+          <div className="offer-pill mine">½ Beraberlik teklifin rakibe iletildi</div>
+        )}
 
         {/* Teslim onayı */}
         {confirmResign && (
@@ -2980,15 +3183,20 @@ export default function App() {
               )}
               <div className="modal-actions">
                 {isOnline ? (
-                  <button
-                    className="modal-btn primary"
-                    onClick={() => {
-                      goMenu();
-                      setScreen('multiplayer');
-                    }}
-                  >
-                    Yeni Oda
-                  </button>
+                  <>
+                    <button className="modal-btn primary" id="btn-rematch" onClick={onRematch} disabled={rematch.me}>
+                      {rematch.me ? (rematch.opp ? 'Yeni oda kuruluyor…' : 'Rövanş istendi, rakip bekleniyor') : rematch.opp ? 'Rövanşı Kabul Et' : 'Rövanş'}
+                    </button>
+                    <button
+                      className="modal-btn"
+                      onClick={() => {
+                        goMenu();
+                        setScreen('multiplayer');
+                      }}
+                    >
+                      Yeni Oda
+                    </button>
+                  </>
                 ) : storyCtx ? (
                   (() => {
                     const realm = STORY[storyCtx.realm];

@@ -17,7 +17,8 @@ import { fbAuth, fbDb, withTimeout, FIREBASE_CONFIG } from './firebase';
 export { FIREBASE_CONFIG };
 
 export type Color = 'w' | 'b';
-export type RoomMove = { f: [number, number]; t: [number, number]; by: string; p?: string };
+export type RoomMove = { f: [number, number]; t: [number, number]; by: string; p?: string; ts?: number };
+export type RoomClock = { base: number; inc: number };
 export type Room = {
   hostUid: string;
   hostName: string;
@@ -31,6 +32,14 @@ export type Room = {
   moves?: Record<string, RoomMove>;
   result?: { result: Color | 'draw'; reason: string; by: string };
   presence?: Record<string, boolean>;
+  /** Süre kontrolü (dakika + saniye artış); yoksa süresiz */
+  clock?: RoomClock;
+  /** Beraberlik teklifi: teklif edenin kimliği ve teklif anındaki hamle sayısı */
+  offer?: { by: string; ply: number };
+  /** Rövanş isteyenler */
+  rematch?: Record<string, boolean>;
+  /** Rövanş için kurulan yeni oda kodu */
+  next?: string;
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // karışan harfler (O/0, I/1) yok
@@ -78,7 +87,7 @@ async function markPresence(code: string, uid: string) {
   await onDisconnect(pRef).set(false);
 }
 
-export async function createRoom(name: string, rating: number, colorChoice: Color | 'random') {
+export async function createRoom(name: string, rating: number, colorChoice: Color | 'random', clock: RoomClock | null = null) {
   const uid = await connect();
   const hostColor: Color = colorChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : colorChoice;
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -91,6 +100,7 @@ export async function createRoom(name: string, rating: number, colorChoice: Colo
       status: 'waiting',
       createdAt: serverTimestamp() as unknown as number
     };
+    if (clock && clock.base > 0) room.clock = { base: clock.base, inc: clock.inc };
     try {
       await withTimeout(set(ref(database(), `rooms/${code}`), room), 15000, 'Bağlantı zaman aşımı');
       await markPresence(code, uid);
@@ -144,7 +154,8 @@ export async function sendMove(
   t: [number, number],
   promotion?: string | null
 ) {
-  const mv: RoomMove = { f, t, by: uid };
+  // ts: sunucu zamanı; iki oyuncunun saati de bu zamanlardan hesaplanır
+  const mv: RoomMove = { f, t, by: uid, ts: serverTimestamp() as unknown as number };
   if (promotion) mv.p = promotion;
   await set(ref(database(), `rooms/${code}/moves/${index}`), mv);
 }
@@ -159,6 +170,39 @@ export async function sendResult(code: string, uid: string, result: Color | 'dra
   } catch (e) {
     // sonuç zaten yazılmışsa sorun değil
   }
+}
+
+// Sunucu saati ile bilgisayar saati arasındaki fark (ms): sunucu zamanı = Date.now() + fark
+let serverOffset = 0;
+let offsetWatch: Unsubscribe | null = null;
+export function watchServerOffset() {
+  if (offsetWatch) return;
+  offsetWatch = onValue(ref(database(), '.info/serverTimeOffset'), (s) => {
+    serverOffset = Number(s.val()) || 0;
+  });
+}
+export function serverNow() {
+  return Date.now() + serverOffset;
+}
+
+/** Beraberlik teklif et (ply: teklif anındaki hamle sayısı) */
+export async function offerDraw(code: string, uid: string, ply: number) {
+  await set(ref(database(), `rooms/${code}/offer`), { by: uid, ply });
+}
+/** Teklifi geri çek ya da reddet */
+export async function clearOffer(code: string) {
+  try {
+    await set(ref(database(), `rooms/${code}/offer`), null);
+  } catch (e) {}
+}
+
+/** Rövanş isteği */
+export async function requestRematch(code: string, uid: string) {
+  await set(ref(database(), `rooms/${code}/rematch/${uid}`), true);
+}
+/** Oda sahibi rövanş odasını kurunca eski odaya yeni kodu yazar */
+export async function setNextRoom(code: string, next: string) {
+  await set(ref(database(), `rooms/${code}/next`), next);
 }
 
 export async function leaveRoom(code: string, uid: string) {
@@ -208,7 +252,7 @@ export const DATABASE_RULES = `{
         "moves": {
           "$i": {
             ".write": "auth != null && !data.exists() && (data.parent().parent().child('hostUid').val() === auth.uid || data.parent().parent().child('guestUid').val() === auth.uid)",
-            ".validate": "newData.hasChildren(['f', 't', 'by']) && newData.child('by').val() === auth.uid"
+            ".validate": "newData.hasChildren(['f', 't', 'by']) && newData.child('by').val() === auth.uid && (!newData.hasChild('ts') || newData.child('ts').val() === now)"
           }
         },
         "result": {
@@ -220,6 +264,20 @@ export const DATABASE_RULES = `{
             ".write": "auth != null && auth.uid === $uid",
             ".validate": "newData.isBoolean()"
           }
+        },
+        "offer": {
+          ".write": "auth != null && (data.parent().child('hostUid').val() === auth.uid || data.parent().child('guestUid').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['by', 'ply']) && newData.child('by').val() === auth.uid && newData.child('ply').isNumber()"
+        },
+        "rematch": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && (data.parent().parent().child('hostUid').val() === auth.uid || data.parent().parent().child('guestUid').val() === auth.uid)",
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "next": {
+          ".write": "auth != null && !data.exists() && data.parent().child('hostUid').val() === auth.uid",
+          ".validate": "newData.isString() && newData.val().length === 5"
         }
       }
     }
