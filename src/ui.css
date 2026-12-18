@@ -2836,3 +2836,24 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 @media (max-width: 900px) {
   .net-pill, .chat-pop { right: 12px; }
 }
+
+/* v2.4: Katedral Mührü */
+.seal-intro p { margin: 0 0 8px; line-height: 1.5; }
+.seal-stats { color: var(--muted); font-size: 0.9rem; }
+.seal-path { display: flex; justify-content: space-between; gap: 6px; margin: 16px 0; }
+.seal-node { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1; opacity: 0.55; font-size: 0.75rem; text-align: center; }
+.seal-node.current { opacity: 1; }
+.seal-node.won { opacity: 0.85; }
+.seal-ava { width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 1.3rem; background: rgba(255, 255, 255, 0.04); }
+.seal-node.current .seal-ava { box-shadow: 0 0 14px rgba(232, 197, 108, 0.55); }
+.seal-node.won .seal-ava { background: rgba(95, 217, 138, 0.18); color: #7fe0a0; }
+.seal-owned { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; justify-content: center; }
+.seal-chip { background: rgba(232, 197, 108, 0.12); border: 1px solid rgba(232, 197, 108, 0.4); border-radius: 999px; padding: 4px 10px; font-size: 0.82rem; }
+.seal-offer { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.seal-rune { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 10px; border-radius: 14px; border: 1px solid rgba(232, 197, 108, 0.35); background: rgba(40, 30, 14, 0.6); color: inherit; font: inherit; cursor: pointer; text-align: center; transition: transform 0.15s, border-color 0.15s; }
+.seal-rune:hover { transform: translateY(-3px); border-color: var(--gold-bright, #f1d27a); }
+.seal-rune-icon { font-size: 2rem; }
+.seal-rune small { color: var(--muted); line-height: 1.35; }
+.seal-runes-all ul { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 0.88rem; }
+.center { text-align: center; }
+@media (max-width: 700px) { .seal-offer { grid-template-columns: 1fr; } }

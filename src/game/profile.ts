@@ -20,6 +20,12 @@ export type Settings = {
   music: boolean;
   /** Müzik ses düzeyi (0–1), efektlerden ayrı */
   musicVolume: number;
+  /** Mekân: 'cathedral' | 'ice' (Buz Mabedi) | 'obsidian' (Obsidyen Mahzen) */
+  venue: 'cathedral' | 'ice' | 'obsidian';
+  /** 3D ses: stereo konum ve ortam sesleri */
+  sound3d: boolean;
+  /** Arayüz dili */
+  lang: 'tr' | 'en';
 };
 
 export type Profile = {
@@ -48,6 +54,8 @@ export type Profile = {
   showcase: string[];
   /** Bulmacalar: günlük seri ve sayaçlar */
   puzzles: PuzzleStats;
+  /** Katedral Mührü: en iyi sefer (zafer sayısı), biten sefer sayısı, kırılan mühür sayısı */
+  seal?: { best: number; runs: number; done: number };
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -107,7 +115,10 @@ export function defaultProfile(): Profile {
       gfx: 'high',
       atmosphere: true,
       music: true,
-      musicVolume: 0.5
+      musicVolume: 0.5,
+      venue: 'cathedral',
+      sound3d: true,
+      lang: 'tr'
     },
     story: {},
     achievements: {},
@@ -154,6 +165,9 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
   if (!['high', 'medium', 'low'].includes(settings.gfx)) settings.gfx = 'high';
   settings.cinematic = settings.animSpeed === 'cinematic';
   if (typeof settings.music !== 'boolean') settings.music = true;
+  if (!['cathedral', 'ice', 'obsidian'].includes(settings.venue)) settings.venue = 'cathedral';
+  if (settings.lang !== 'en') settings.lang = 'tr';
+  if (typeof settings.sound3d !== 'boolean') settings.sound3d = true;
   if (typeof settings.musicVolume !== 'number' || !(settings.musicVolume >= 0 && settings.musicVolume <= 1)) settings.musicVolume = 0.5;
   return {
     ...base,

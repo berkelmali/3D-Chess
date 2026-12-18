@@ -56,6 +56,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'rush-10', icon: '⛓️', name: 'Zindan Fatihi', desc: 'Taktik Zindanı\'nda tek turda 10 bulmaca çöz.', reward: 60, tier: 'gumus' },
   { id: 'brilliant', icon: '💎', name: 'Parlak Zihin', desc: 'Bir maçta parlak (!!) bir taş fedası yap.', reward: 40, tier: 'gumus' },
   { id: 'variant-win', icon: '🌀', name: 'Kural Bükücü', desc: 'Chess960, Sunak Hâkimiyeti, Atomik ya da Savaş Sisi modunda bir botu yen.', reward: 40, tier: 'gumus' },
+  { id: 'seal-run', icon: '🔏', name: 'Mühür Kırıcı', desc: 'Katedral Mührü seferini 6 zaferle bitir.', reward: 100, tier: 'altin' },
   { id: 'puzzle-50', icon: '📜', name: 'Bilmeceler Kitabı', desc: 'Toplam 50 bulmaca çöz.', reward: 60, tier: 'gumus' }
 ];
 

@@ -390,14 +390,14 @@ export async function findMatch(
       if (!tx.committed) {
         // rakip başkasıyla eşleşti: odayı kapat, kilidi aç, sıraya dön
         await set(ref(db, `rooms/${created.code}/status`), 'ended').catch(() => {});
-        await runTransaction(ref(db, `queue/${uid}/match`), (cur) => (cur === 'busy' ? null : undefined));
+        await runTransaction(ref(db, `queue/${uid}/match`), (cur) => (cur === 'busy' || cur == null ? null : undefined));
         return;
       }
       await finish();
       onMatched({ code: created.code, uid, color: created.color, host: true, oppName: opp.name, oppRating: opp.rating });
     } catch (e) {
       if (roomCode) await set(ref(db, `rooms/${roomCode}/status`), 'ended').catch(() => {});
-      await runTransaction(ref(db, `queue/${uid}/match`), (cur) => (cur === 'busy' ? null : undefined)).catch(() => {});
+      await runTransaction(ref(db, `queue/${uid}/match`), (cur) => (cur === 'busy' || cur == null ? null : undefined)).catch(() => {});
       if (!done) onError(e);
     }
   };

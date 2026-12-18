@@ -24,6 +24,10 @@ Kısayollar: **F11** tam ekran, **H** arayüzü gizle, **F12** geliştirici kons
 - v1.6: satranç saati (1 dk, 3+2, 10 dk), aynı ekranda 2 kişi, tahta koordinatları ve son hamle vurgusu, yeni sürüm bildirimi.
 - v1.6: maç sonu analizi (isabet yüzdesi, hamle sınıfları, değerlendirme grafiği ve çevrimdışı Türkçe anlatıcı). İnternet veya API anahtarı gerekmez.
 - v1.7: Hikâye modu "Dört Diyarın Ustası" (Mısır, Viking, Japon, Maya; 12 rakip, diyar sonunda tema ödülü), canlı değerlendirme çubuğu, sağ tıkla ok çizme ve kare işaretleme, PGN kopyalama.
+- v1.8–v2.1: animasyon hızı, grafik kalitesi, tepkisel katedral, başarımlar ve rozetler, zafer kartı, müzik, günün bulmacası, Büyücü Düellosu, online saat, beraberlik teklifi ve rövanş.
+- v2.2: Chess960, Sunak Hâkimiyeti (King of the Hill), Atomik ve Savaş Sisi modları; FEN/PGN'den başlama ve FEN kopyalama; açılış adları; ön hamle; 3D ipucu oku; parlak (!!) hamle; rütbeler; bot kişilikleri; Taktik Zindanı.
+- v2.3: rastgele eşleşme, arkadaş listesi ve davetler, davet bağlantısı (`cathedralmate://join/KOD`), izleyici modu ve maç tekrarı, hazır mesajlar, ping göstergesi, online geri alma isteği, online Büyücü Düellosu.
+- v2.4: Katedral Mührü sefer modu (rünlerle 6 maç), Buz Mabedi ve Obsidyen Mahzen mekânları, 3D ses, İngilizce arayüz.
 - Hamle listesi (satranç notasyonu), alınan taşlar ve malzeme farkı, İpucu, Geri Al, Teslim Ol.
 - Altın ve puan (Elo): maç kazanınca altın gelir, ilk galibiyette ×2. İpucu / geri al kullanılırsa ödül yarıya iner.
 - Mağaza: 11 taş seti, 10 tahta, 4 tema paketi (Mısır, Viking, Japon, Maya). Misafirde ilerleme bilgisayarda, hesapta bulutta saklanır.

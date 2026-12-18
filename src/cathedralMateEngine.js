@@ -810,11 +810,13 @@ export function initCathedralMate() {
 
     // Consolidated Window Point Lights (4 side-aisle + 2 end-wall lights instead of 22 separate PointLights;
     // fine local window & column raking relief is evaluated analytically in applyCathedralStoneRealismShader)
+    const windowLights = [];
     for (const wz of [-8.8, 8.2]) {
       for (const sideSign of [-1, 1]) {
         const winLight = new THREE.PointLight(0x90beff, 4.2, 16.5, 1.35);
         winLight.position.set(sideSign * 5.3, 4.1, wz);
         scene.add(winLight);
+        windowLights.push(winLight);
       }
     }
     const northWinLight = new THREE.PointLight(0x9bc4ff, 6.4, 20.0, 1.30);
@@ -5866,7 +5868,12 @@ export function initCathedralMate() {
         if (down) heldCameraKeys.add(code);
         else heldCameraKeys.delete(code);
       },
-      executeChessMove,
+      // dışarıdan hamle: izleyici ve sırası olmayan online oyuncu hamle yapamaz (uzak hamleler kuyruktan içeride oynatılır)
+      executeChessMove: (fr, fc, tr, tc, opts) => {
+        if (spectatorMode) return false;
+        if (onlineMode && gameActive && boardState[fr] && boardState[fr][fc] && boardState[fr][fc].color !== playerColor) return false;
+        return executeChessMove(fr, fc, tr, tc, opts);
+      },
       triggerAIMoveNow,
       resetChessBoard,
       openLobbyModal,
@@ -6120,12 +6127,13 @@ export function initCathedralMate() {
       }
     };
 
-    window.cathedralMate.stepBy = (seconds, steps = 24) => {
+    // Test ve otomasyon için: sahneyi elle ilerletir (render=false ise çizmez, yalnızca mantığı yürütür)
+    window.cathedralMate.stepBy = (seconds, steps = 24, render = true) => {
       const subDt = seconds / steps;
       for (let i = 0; i < steps; i++) {
         stepScene(subDt, false);
       }
-      renderer.render(scene, camera);
+      if (render) renderer.render(scene, camera);
     };
 
 
@@ -6244,6 +6252,7 @@ export function initCathedralMate() {
         });
       }
       renderer.shadowMap.needsUpdate = true;
+      if (venueParticles) venueParticles.visible = next !== 'low';
     };
 
     window.cathedralMate.setAtmosphere = (v) => {
@@ -6634,12 +6643,12 @@ export function initCathedralMate() {
     let atmosphereEnabled = true;
     let moodCheck = 0;
     let moodEnd = 0;
-    const MOOD_FOG_BASE = scene.fog ? scene.fog.density : 0.015;
-    const MOOD_EXPOSURE_BASE = renderer.toneMappingExposure;
+    let MOOD_FOG_BASE = scene.fog ? scene.fog.density : 0.015;
+    let MOOD_EXPOSURE_BASE = renderer.toneMappingExposure;
     const moodRed = new THREE.Color(0xff2a10);
     const moodTmp = new THREE.Color();
-    const moodLightBase = brazierLights.map((l) => l.color.clone());
-    const moodSpriteBase = brazierGlowSprites.map((sp) => sp.material.color.clone());
+    let moodLightBase = brazierLights.map((l) => l.color.clone());
+    let moodSpriteBase = brazierGlowSprites.map((sp) => sp.material.color.clone());
     // Alev shader'ları varlıklar yüklenince oluşur; temel renkleri ilk ihtiyaçta kaydedilir
     let moodFlameBase = [];
     let moodFlameSeen = 0;
@@ -6658,6 +6667,8 @@ export function initCathedralMate() {
       if (brazierFireUniforms.length !== moodFlameSeen) {
         // Yeni alev shader'ları: temel renkleri sakla (sadece sakin haldeyken, yoksa kızıl rengi temel sanırız)
         if (moodCheck === 0) {
+          // yeni yüklenen alevler o anki mekânın rengini alır
+          applyVenueFlames(brazierFireUniforms.slice(moodFlameSeen));
           moodFlameSeen = brazierFireUniforms.length;
           moodFlameBase = brazierFireUniforms
             .filter((u) => u.uBaseColor)
@@ -6685,6 +6696,188 @@ export function initCathedralMate() {
       if (scene.fog) scene.fog.density = MOOD_FOG_BASE * (1 + 1.4 * moodEnd);
       renderer.toneMappingExposure = MOOD_EXPOSURE_BASE * (1 - 0.18 * moodEnd);
     }
+    // =========================================================================
+    // Mekânlar: Katedral (varsayılan), Buz Mabedi, Obsidyen Mahzen. Işık, sis, alev rengi ve
+    // havada süzülen parçacıklarla değişir; aynı 3D yapı kullanılır, ek dosya yüklenmez.
+    // =========================================================================
+    const VENUES = {
+      ice: {
+        hemi: [0xcfe4ff, 0x16222e, 0.78], key: [0xe6f2ff, 2.3], rim: [0xbcd8ff, 0.8], fill: [0xd6e8ff, 0.5],
+        windows: [0xbfe6ff, 1.2], north: 0xa8d8ff, south: 0xcfeaff, brazier: [0x5ab8ff, 1.0], sprite: 0x8fd0ff,
+        flame: { base: [0.04, 0.22, 0.6], mid: [0.3, 0.72, 1.0], tip: [0.85, 0.96, 1.0] },
+        bg: 0x0a1420, fog: [0x0f1c2a, 0.019], exposure: 1.3, env: 0.3,
+        particles: { count: 700, color: 0xeaf6ff, size: 0.045, speed: -0.55, additive: false }
+      },
+      obsidian: {
+        hemi: [0x6a3a4a, 0x080305, 0.42], key: [0xffb090, 1.7], rim: [0x8a4aff, 0.6], fill: [0xff8a60, 0.35],
+        windows: [0x7b3cff, 0.7], north: 0x9a4cff, south: 0xff5a2a, brazier: [0xff4a12, 1.25], sprite: 0xff6a2a,
+        flame: { base: [0.6, 0.05, 0.0], mid: [1.0, 0.3, 0.02], tip: [1.0, 0.75, 0.3] },
+        bg: 0x070304, fog: [0x0c0506, 0.024], exposure: 1.12, env: 0.18,
+        particles: { count: 420, color: 0xff7a2a, size: 0.04, speed: 0.42, additive: true }
+      }
+    };
+    let venueId = 'cathedral';
+    let venueOrig = null;
+    let venueParticles = null;
+    function captureVenueOrig() {
+      if (venueOrig) return;
+      venueOrig = {
+        hemi: [hemiLight.color.clone(), hemiLight.groundColor.clone(), hemiLight.intensity],
+        key: [keyLight.color.clone(), keyLight.intensity],
+        rim: [rimLight.color.clone(), rimLight.intensity],
+        fill: [southFillLight.color.clone(), southFillLight.intensity],
+        windows: windowLights.map((l) => [l.color.clone(), l.intensity]),
+        north: northWinLight.color.clone(),
+        south: southWinLight.color.clone(),
+        brazier: brazierLights.map((l) => [l.color.clone(), l.userData.baseIntensity]),
+        sprite: brazierGlowSprites.map((sp) => sp.material.color.clone()),
+        flames: new Map(),
+        bg: scene.background.clone(),
+        fog: scene.fog ? [scene.fog.color.clone(), scene.fog.density] : null,
+        exposure: MOOD_EXPOSURE_BASE,
+        env: 'environmentIntensity' in scene ? scene.environmentIntensity : null
+      };
+    }
+    function applyVenueFlames(list) {
+      if (!venueOrig) return;
+      const v = VENUES[venueId];
+      for (const u of list) {
+        if (!u || !u.uBaseColor) continue;
+        if (!venueOrig.flames.has(u)) venueOrig.flames.set(u, { base: u.uBaseColor.value.clone(), mid: u.uMidColor.value.clone(), tip: u.uTipColor.value.clone() });
+        const o = venueOrig.flames.get(u);
+        if (v) {
+          u.uBaseColor.value.setRGB(...v.flame.base);
+          u.uMidColor.value.setRGB(...v.flame.mid);
+          u.uTipColor.value.setRGB(...v.flame.tip);
+        } else {
+          u.uBaseColor.value.copy(o.base);
+          u.uMidColor.value.copy(o.mid);
+          u.uTipColor.value.copy(o.tip);
+        }
+      }
+    }
+    let venueDotTex = null;
+    function venueDotTexture() {
+      if (venueDotTex) return venueDotTex;
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,255,1)');
+      gr.addColorStop(0.35, 'rgba(255,255,255,0.7)');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 64, 64);
+      venueDotTex = new THREE.CanvasTexture(c);
+      return venueDotTex;
+    }
+    function buildVenueParticles(cfg) {
+      const n = cfg.count;
+      const pos = new Float32Array(n * 3);
+      const seed = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        pos[i * 3] = (Math.random() * 2 - 1) * 8;
+        pos[i * 3 + 1] = Math.random() * 9;
+        pos[i * 3 + 2] = (Math.random() * 2 - 1) * 10;
+        seed[i] = Math.random() * Math.PI * 2;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({
+        color: cfg.color,
+        size: cfg.size,
+        transparent: true,
+        opacity: cfg.additive ? 0.85 : 0.75,
+        depthWrite: false,
+        blending: cfg.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        map: venueDotTexture()
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      pts.userData = { seed, speed: cfg.speed };
+      return pts;
+    }
+    function disposeVenueParticles() {
+      if (!venueParticles) return;
+      scene.remove(venueParticles);
+      venueParticles.geometry.dispose();
+      venueParticles.material.dispose();
+      venueParticles = null;
+    }
+    function updateVenueParticles(dt) {
+      if (!venueParticles || !venueParticles.visible) return;
+      const pos = venueParticles.geometry.attributes.position;
+      const { seed, speed } = venueParticles.userData;
+      const a = pos.array;
+      for (let i = 0; i < seed.length; i++) {
+        const k = i * 3;
+        a[k + 1] += speed * dt * (0.7 + 0.6 * ((seed[i] * 7.3) % 1));
+        a[k] += Math.sin(elapsedTotal * 0.6 + seed[i]) * 0.12 * dt;
+        a[k + 2] += Math.cos(elapsedTotal * 0.45 + seed[i]) * 0.1 * dt;
+        if (a[k + 1] < 0) a[k + 1] += 9;
+        else if (a[k + 1] > 9) a[k + 1] -= 9;
+      }
+      pos.needsUpdate = true;
+    }
+    function setVenue(id) {
+      const next = VENUES[id] ? id : 'cathedral';
+      captureVenueOrig();
+      if (next === venueId && (next === 'cathedral' || venueParticles)) return venueId;
+      venueId = next;
+      const v = VENUES[next];
+      const o = venueOrig;
+      const col = (x) => new THREE.Color(x);
+      hemiLight.color.copy(v ? col(v.hemi[0]) : o.hemi[0]);
+      hemiLight.groundColor.copy(v ? col(v.hemi[1]) : o.hemi[1]);
+      hemiLight.intensity = v ? v.hemi[2] : o.hemi[2];
+      keyLight.color.copy(v ? col(v.key[0]) : o.key[0]);
+      keyLight.intensity = v ? v.key[1] : o.key[1];
+      rimLight.color.copy(v ? col(v.rim[0]) : o.rim[0]);
+      rimLight.intensity = v ? v.rim[1] : o.rim[1];
+      southFillLight.color.copy(v ? col(v.fill[0]) : o.fill[0]);
+      southFillLight.intensity = v ? v.fill[1] : o.fill[1];
+      windowLights.forEach((l, i) => {
+        l.color.copy(v ? col(v.windows[0]) : o.windows[i][0]);
+        l.intensity = v ? o.windows[i][1] * v.windows[1] : o.windows[i][1];
+      });
+      northWinLight.color.copy(v ? col(v.north) : o.north);
+      southWinLight.color.copy(v ? col(v.south) : o.south);
+      brazierLights.forEach((l, i) => {
+        l.color.copy(v ? col(v.brazier[0]) : o.brazier[i][0]);
+        l.userData.baseIntensity = v ? o.brazier[i][1] * v.brazier[1] : o.brazier[i][1];
+      });
+      brazierGlowSprites.forEach((sp, i) => sp.material.color.copy(v ? col(v.sprite) : o.sprite[i]));
+      applyVenueFlames(brazierFireUniforms);
+      scene.background.copy(v ? col(v.bg) : o.bg);
+      if (scene.fog && o.fog) {
+        scene.fog.color.copy(v ? col(v.fog[0]) : o.fog[0]);
+        MOOD_FOG_BASE = v ? v.fog[1] : o.fog[1];
+        scene.fog.density = MOOD_FOG_BASE;
+      }
+      MOOD_EXPOSURE_BASE = v ? v.exposure : o.exposure;
+      renderer.toneMappingExposure = MOOD_EXPOSURE_BASE;
+      if (o.env !== null) scene.environmentIntensity = v ? v.env : o.env;
+      // tepkisel katedral yeni temel renklerden hesaplasın
+      moodLightBase = brazierLights.map((l) => l.color.clone());
+      moodSpriteBase = brazierGlowSprites.map((sp) => sp.material.color.clone());
+      for (const f of moodFlameBase) {
+        f.base.copy(f.u.uBaseColor.value);
+        f.mid.copy(f.u.uMidColor.value);
+        f.tip.copy(f.u.uTipColor.value);
+      }
+      moodLastCheck = -1;
+      disposeVenueParticles();
+      if (v && v.particles) {
+        venueParticles = buildVenueParticles(v.particles);
+        venueParticles.visible = graphicsQuality !== 'low';
+        scene.add(venueParticles);
+      }
+      renderer.shadowMap.needsUpdate = true;
+      return venueId;
+    }
+    window.cathedralMate.setVenue = setVenue;
+    window.cathedralMate.getVenue = () => ({ id: venueId, particles: venueParticles ? venueParticles.geometry.attributes.position.count : 0, fog: scene.fog ? scene.fog.density : 0, brazier: brazierLights[0] ? brazierLights[0].color.getHex() : 0 });
+
     window.__cathedralMateMood = () => ({ check: moodCheck, end: moodEnd, fog: scene.fog ? scene.fog.density : 0, quality: graphicsQuality, anim: animSpeedMode });
 
     // =========================================================================
@@ -6697,6 +6890,7 @@ export function initCathedralMate() {
       updateDuelFx(dt);
       updateHintArrow(dt);
       updateRuneBursts(dt);
+      updateVenueParticles(dt);
       if (checkMarker.visible) {
         const pulse = 0.5 + 0.5 * Math.sin(elapsedTotal * 6.5);
         checkMarker.scale.setScalar(1 + pulse * 0.12);

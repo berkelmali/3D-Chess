@@ -1,4 +1,5 @@
 import { loadOpenings, openingAt, type OpeningName } from './game/openings';
+import { setLanguage, getLanguage } from './game/i18n';
 import { importPosition, type ImportedPosition } from './game/pgn';
 import { toFEN } from './game/chessAI.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -34,7 +35,7 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.4.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -119,7 +120,26 @@ const PROMO_OPTIONS: { type: string; label: string }[] = [
   { type: 'bishop', label: 'Fil' },
   { type: 'knight', label: 'At' }
 ];
-import { play, setSoundEnabled, setVolume } from './game/sound';
+import {
+  RUNES,
+  SEAL_ROUNDS,
+  SEAL_FINAL_BONUS,
+  loadRun,
+  saveRun,
+  newRun,
+  offerRunes,
+  runeById,
+  sealPosition,
+  sealBotIndex,
+  sealThinkLevel,
+  sealHints,
+  sealGold,
+  type SealRun,
+  type RuneId
+} from './game/seal';
+import { play, setSoundEnabled, setVolume, setSpatialSound, startCrackle, stopCrackle } from './game/sound';
+// Taşın tahtadaki sütununa göre stereo konum (kamera oyuncunun arkasında; siyahta ters)
+const panFor = (col: number, pc: 'w' | 'b') => ((col - 3.5) / 3.5) * 0.75 * (pc === 'b' ? -1 : 1);
 import {
   dailyPuzzle,
   practicePuzzle,
@@ -143,7 +163,7 @@ import {
 } from './game/puzzles';
 import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal';
 
 type SpellId = 'freeze' | 'shield' | 'revive';
 type DuelState = {
@@ -279,6 +299,7 @@ type CathedralMateApi = {
   setAnimSpeed?: (mode: string) => void;
   setGraphicsQuality?: (q: string) => void;
   setAtmosphere?: (v: boolean) => void;
+  setVenue?: (id: string) => string;
 };
 
 /** Şah matta sonuç penceresi, şahın devrilme sahnesi bitince açılır; hızlı modlarda daha erken */
@@ -397,6 +418,12 @@ export default function App() {
   const onlineRef = useRef<OnlineSession | null>(null);
   const onlineModRef = useRef<OnlineModule | null>(null);
   const [mpView, setMpView] = useState<'home' | 'waiting' | 'searching'>('home');
+  // Katedral Mührü (roguelike sefer)
+  const [sealRun, setSealRun] = useState<SealRun | null>(() => loadRun());
+  const sealPendingRef = useRef<SealRun | null>(null);
+  const sealMatchRef = useRef<SealRun | null>(null);
+  const [sealHintsLeft, setSealHintsLeft] = useState(0);
+  const [sealOn, setSealOn] = useState(false);
   const [mpDuel, setMpDuel] = useState(false);
   // v2.3: hazır mesajlar, ping, geri alma isteği, izleyiciler, eşleşme, arkadaşlar
   const [chatOpen, setChatOpen] = useState(false);
@@ -645,6 +672,9 @@ export default function App() {
     api().setAnimSpeed?.(profile.settings.animSpeed);
     api().setGraphicsQuality?.(profile.settings.gfx);
     api().setAtmosphere?.(profile.settings.atmosphere !== false);
+    api().setVenue?.(profile.settings.venue || 'cathedral');
+    setSpatialSound(profile.settings.sound3d !== false);
+    setLanguage(profile.settings.lang === 'en' ? 'en' : 'tr');
     setMusicVolume(profile.settings.musicVolume ?? 0.5);
     setMusicEnabled(profile.settings.music !== false);
   }, [profile.settings, engineReady]);
@@ -703,10 +733,11 @@ export default function App() {
           .catch(() => setMpError('Hamle gönderilemedi. İnternet bağlantını kontrol et.'));
       }
       if (d.san.includes('#') || d.san.includes('+')) return; // şah sesi ayrıca çalınır
-      if (d.promotion) play('promote');
-      else if (d.capture) play('capture');
-      else if (d.castle) play('castle');
-      else play('move');
+      const pan = panFor(d.to.c, playerColorRef.current);
+      if (d.promotion) play('promote', pan);
+      else if (d.capture) play('capture', pan);
+      else if (d.castle) play('castle', pan);
+      else play('move', pan);
     };
     const onUndo = (e: Event) => {
       const d = (e as CustomEvent).detail;
@@ -778,6 +809,42 @@ export default function App() {
       // Büyücü Düellosu satranç puanını etkilemez
       const custom = Boolean(customRef.current);
       if (custom) gold = 0;
+      // Katedral Mührü: zafer seferi ilerletir, yenilgi ya da beraberlik bitirir
+      const seal = sealMatchRef.current;
+      let sealNote: string | undefined;
+      let sealDone = false;
+      if (seal) {
+        sealMatchRef.current = null;
+        if (outcome === 'win') {
+          gold = sealGold(seal, seal.round);
+          const next: SealRun = { ...seal, round: seal.round + 1, gold: seal.gold + gold, offer: null };
+          if (next.round >= SEAL_ROUNDS) {
+            sealDone = true;
+            gold += SEAL_FINAL_BONUS;
+            saveRun(null);
+            setSealRun(null);
+            sealNote = `Mühür kırıldı! ${SEAL_ROUNDS} maçın hepsini kazandın. Sefer bonusu: ${SEAL_FINAL_BONUS} altın.`;
+          } else {
+            next.offer = offerRunes(next);
+            saveRun(next);
+            setSealRun(next);
+            sealNote = `${seal.round + 1}. maç kazanıldı. Sıradaki maçtan önce yeni bir rün seç.`;
+          }
+        } else {
+          saveRun(null);
+          setSealRun(null);
+          sealNote = `Sefer ${seal.round + 1}. maçta sona erdi. ${seal.round} zafer, toplam ${seal.gold} altın.`;
+        }
+        const wins = seal.round + (outcome === 'win' ? 1 : 0);
+        updateProfile((prev) => ({
+          ...prev,
+          seal: {
+            best: Math.max(prev.seal?.best || 0, wins),
+            runs: (prev.seal?.runs || 0) + (outcome !== 'win' || sealDone ? 1 : 0),
+            done: (prev.seal?.done || 0) + (sealDone ? 1 : 0)
+          }
+        }));
+      }
       const delta = modeOnRef.current !== 'classic' || custom ? 0 : eloDelta(p.rating, b.elo, score, p.games);
       const newRating = Math.max(100, p.rating + delta);
       // Hikâye ilerlemesi
@@ -829,6 +896,7 @@ export default function App() {
           .concat(['chess960', 'koth', 'atomic', 'fog'].includes(modeOnRef.current) && outcome === 'win' && b.id !== 'hotseat' ? ['variant-win'] : [])
           .filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
           .filter(() => !custom)
+          .concat(sealDone ? ['seal-run'] : [])
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
       updateProfile((prev) => grant({
@@ -859,7 +927,7 @@ export default function App() {
         winner: d.result,
         reason: d.reason,
         gold: gold + storyBonus + achGold,
-        storyNote,
+        storyNote: sealNote || storyNote,
         ratingDelta: newRating - p.rating,
         newRating,
         firstWin: firstWin && !online,
@@ -1034,7 +1102,8 @@ export default function App() {
       const g = api().getGameState?.();
       if (!g || !g.cells) return;
       const found = openingAt(g.cells, g.currentTurn === 'b' ? 'b' : 'w');
-      if (found) setOpening(found);
+      // İngilizce arayüzde Lichess'in özgün (İngilizce) açılış adı gösterilir
+      if (found) setOpening(getLanguage() === 'en' ? { ...found, name: found.original } : found);
       else if (moves.length <= 1) setOpening(null);
     });
     return () => {
@@ -1243,8 +1312,8 @@ export default function App() {
 
   const goMenu = () => {
     play('click');
-    if (onlineRef.current && screenRef.current === 'game' && !result) {
-      // maçtan çıkmak teslim olmak sayılır
+    if ((onlineRef.current || sealMatchRef.current) && screenRef.current === 'game' && !result) {
+      // online maçtan ya da Katedral Mührü maçından çıkmak teslim olmak sayılır
       api().resign?.();
     }
     cleanupOnline();
@@ -1302,6 +1371,10 @@ export default function App() {
   ) => {
     if (!online) cleanupOnline();
     customRef.current = online || story ? null : custom;
+    sealMatchRef.current = online || story ? null : sealPendingRef.current;
+    sealPendingRef.current = null;
+    setSealOn(Boolean(sealMatchRef.current));
+    setSealHintsLeft(sealMatchRef.current ? sealHints(sealMatchRef.current) : 0);
     const hotseat = b.id === 'hotseat';
     const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
     const cfg = online ? onlineRef.current?.clock || null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
@@ -1376,7 +1449,10 @@ export default function App() {
       }
     }
     play('start');
-    if (customRef.current) showToast(customRef.current.source === 'pgn' ? `PGN yüklendi: ${customRef.current.plies} yarım hamleden sonra devam` : 'FEN pozisyonu yüklendi');
+    if (sealMatchRef.current) {
+      const sr = sealMatchRef.current;
+      showToast(`Katedral Mührü: ${sr.round + 1}. maç / ${SEAL_ROUNDS}${sr.runes.length ? ` • ${sr.runes.length} rün` : ''}`);
+    } else if (customRef.current) showToast(customRef.current.source === 'pgn' ? `PGN yüklendi: ${customRef.current.plies} yarım hamleden sonra devam` : 'FEN pozisyonu yüklendi');
     if (mode !== 'classic' && mode !== 'duel') {
       const vs = api().getVariantState?.();
       const label = GAME_MODES.find((m) => m.id === mode)?.label || '';
@@ -1664,11 +1740,12 @@ export default function App() {
     const onMoveSound = (e: Event) => {
       if (screenRef.current !== 'puzzle') return;
       const d = (e as CustomEvent).detail;
-      if (d.san.includes('+') || d.san.includes('#')) play('check');
-      else if (d.promotion) play('promote');
-      else if (d.capture) play('capture');
-      else if (d.castle) play('castle');
-      else play('move');
+      const pan = panFor(d.to.c, playerColorRef.current);
+      if (d.san.includes('+') || d.san.includes('#')) play('check', pan);
+      else if (d.promotion) play('promote', pan);
+      else if (d.capture) play('capture', pan);
+      else if (d.castle) play('castle', pan);
+      else play('move', pan);
     };
     window.addEventListener('cm:puzzle-progress', onProgress);
     window.addEventListener('cm:puzzle-wrong', onWrong);
@@ -1684,6 +1761,7 @@ export default function App() {
 
   const onHint = () => {
     if (result) return;
+    if (sealOn) setSealHintsLeft((n) => Math.max(0, n - 1));
     assistRef.current = true;
     play('click');
     showToast('İpucu: önerilen taş ve hedef kare tahtada işaretlendi');
@@ -1874,7 +1952,7 @@ export default function App() {
         const who = mine ? 'Sen' : spectator && n && o.room ? (msg.by === o.room.hostUid ? (o.room.hostColor === 'w' ? n.w : n.b) : o.room.hostColor === 'w' ? n.b : n.w) : oppName || 'Rakip';
         setChatBubbles((prev) => prev.concat({ id: key, who, text, mine }).slice(-3));
         if (!mine) play('click');
-        window.setTimeout(() => setChatBubbles((prev) => prev.filter((b) => b.id !== key)), 5000);
+        window.setTimeout(() => setChatBubbles((prev) => prev.filter((b) => b.id !== key)), 6000);
       })
     );
     // izleyici: biten maçta tüm hamleler oynanınca sonuç gösterilir
@@ -2160,7 +2238,8 @@ export default function App() {
     const sess = onlineRef.current;
     const mod = onlineModRef.current;
     if (!sess || !mod || result || sess.spectator) return;
-    const ply = moves.length;
+    // motorun hamle sayısı (animasyon bitmeden de güncel); hamle listesi animasyon sonunda güncellenir
+    const ply = api().getGameState?.()?.ply ?? moves.length;
     const myPlies = Math.floor((ply + (sess.color === 'w' ? 1 : 0)) / 2);
     if (myPlies < 1 || takebackReq || ply - lastTakebackPlyRef.current < 2) {
       showToast(myPlies < 1 ? 'Geri alınacak hamlen yok' : 'Yeni bir istek için birkaç hamle beklemelisin');
@@ -2173,13 +2252,18 @@ export default function App() {
       () => showToast('İstek gönderilemedi. Veritabanı kurallarının güncel olduğundan emin ol.')
     );
   };
-  const onAnswerTakeback = (accept: boolean) => {
+  const onAnswerTakeback = (accept: boolean, tries = 0) => {
     const sess = onlineRef.current;
     const mod = onlineModRef.current;
     const req = takebackReqRef.current;
     if (!sess || !mod || !req) return;
-    play('click');
-    const ply = moves.length;
+    if (tries === 0) play('click');
+    const ply = api().getGameState?.()?.ply ?? moves.length;
+    // istekteki son hamle bu tarafa henüz ulaşmadıysa kısa bir süre bekle
+    if (accept && req.ply > ply && tries < 20) {
+      window.setTimeout(() => onAnswerTakeback(true, tries + 1), 250);
+      return;
+    }
     if (!accept || req.ply !== ply) {
       mod.clearTakeback(sess.code);
       setTakebackReq(null);
@@ -2196,6 +2280,42 @@ export default function App() {
     }
     setTakebackReq(null);
     mod.acceptTakeback(sess.code, from, ply).catch(() => showToast('Geri alma uygulanamadı'));
+  };
+
+  // Katedral Mührü eylemleri
+  const sealNew = () => {
+    play('click');
+    const r = newRun();
+    saveRun(r);
+    setSealRun(r);
+  };
+  const sealPick = (id: RuneId) => {
+    const r = sealRun;
+    if (!r || !r.offer || !r.offer.includes(id)) return;
+    play('coin');
+    const next: SealRun = { ...r, runes: [...r.runes, id], offer: null };
+    saveRun(next);
+    setSealRun(next);
+  };
+  const sealStart = () => {
+    const r = sealRun;
+    if (!r || r.offer) return;
+    const b0 = BOTS[sealBotIndex(r.round)];
+    const b: Bot = { ...b0, level: sealThinkLevel(r, b0.level) };
+    // maç başlarken sefer "maçta" olarak kaydedilir: oyun kapanırsa ya da maçtan çıkılırsa sefer biter
+    const inMatch = { ...r, inMatch: true };
+    saveRun(inMatch);
+    sealPendingRef.current = r;
+    startGame(b, 'w', false, null, sealPosition(r));
+  };
+  const sealAbandon = () => {
+    play('click');
+    if (sealRun) {
+      const r = sealRun;
+      updateProfile((prev) => ({ ...prev, seal: { best: Math.max(prev.seal?.best || 0, r.round), runs: (prev.seal?.runs || 0) + 1, done: prev.seal?.done || 0 } }));
+    }
+    saveRun(null);
+    setSealRun(null);
   };
 
   // Arkadaşlar
@@ -2408,6 +2528,13 @@ export default function App() {
     return { key, state: pzStats?.days?.[key], label: ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'][(d.getDay() + 6) % 7] };
   });
 
+  // 3D ses: maç sürerken mangallardan meşale çıtırtısı gelir
+  useEffect(() => {
+    if ((screen === 'game' || screen === 'puzzle') && !result && profile.settings.sound && profile.settings.sound3d !== false) startCrackle();
+    else stopCrackle();
+    return () => stopCrackle();
+  }, [screen, result, profile.settings.sound, profile.settings.sound3d]);
+
   // Müzik ruh hâli: menüde yumuşak, maçta tam, şahta kalp atışı, maç sonunda kısık
   useEffect(() => {
     setMusicMood(screen === 'puzzle' ? 'game' : screen !== 'game' ? 'menu' : result ? 'end' : check ? 'check' : 'game');
@@ -2581,6 +2708,13 @@ export default function App() {
                 3 dakika, 3 can, giderek zorlaşan bulmacalar{profile.puzzles?.rushBest ? ` • En iyi: ${profile.puzzles.rushBest}` : ''}
               </span>
             </button>
+            <button className="menu-btn story" id="btn-menu-seal" onClick={() => openScreen('seal')}>
+              <span className="menu-btn-icon">🔏</span> Katedral Mührü
+              <span className="menu-btn-sub">
+                {sealRun ? `Süren sefer: ${sealRun.round + 1}. maç • ${sealRun.runes.length} rün` : '6 maçlık sefer, her zaferde bir rün'}
+                {profile.seal?.best ? ` • En iyi: ${profile.seal.best}/${SEAL_ROUNDS}` : ''}
+              </span>
+            </button>
             <button className="menu-btn story" id="btn-menu-story" onClick={() => openScreen('story')}>
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
@@ -2650,7 +2784,7 @@ export default function App() {
             <p>
               {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
               meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
-              tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, temaya özel müzik, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, Katedral Mührü seferi, üç mekân, 3D ses, temaya özel müzik, İngilizce arayüz, hesap sistemi ve online çok oyunculu mod (rastgele eşleşme, arkadaşlar, davet bağlantısı, izleyici ve maç tekrarı, hazır mesajlar, online Büyücü Düellosu) içerir. İnternetsiz ve API anahtarı
               olmadan çalışır.
             </p>
             <div className="about-grid">
@@ -3265,6 +3399,50 @@ export default function App() {
                 ))}
               </div>
             </div>
+            <div className="toggle-row">
+              <span>
+                Dil / Language
+                <small>Arayüz dili. Interface language.</small>
+              </span>
+              <div className="seg" id="set-lang" data-no-i18n>
+                {(
+                  [
+                    ['tr', 'Türkçe'],
+                    ['en', 'English']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-lang-${id}`} className={(profile.settings.lang || 'tr') === id ? 'active' : ''} onClick={() => setSetting('lang', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="toggle-row">
+              <span>
+                3D ses
+                <small>Taş sesleri tahtadaki yerinden gelir; mermer sürtünmesi, kılıç çarpışması, gotik çan ve meşale çıtırtısı eklenir</small>
+              </span>
+              <input type="checkbox" id="set-sound3d" checked={profile.settings.sound3d !== false} onChange={(e) => setSetting('sound3d', e.target.checked)} />
+            </label>
+            <div className="toggle-row">
+              <span>
+                Mekân
+                <small>Maçın oynandığı yer: ışıklar, sis, meşale alevi ve havada süzülen kar ya da kor değişir</small>
+              </span>
+              <div className="seg" id="set-venue">
+                {(
+                  [
+                    ['cathedral', 'Katedral'],
+                    ['ice', 'Buz Mabedi'],
+                    ['obsidian', 'Obsidyen Mahzen']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-venue-${id}`} className={(profile.settings.venue || 'cathedral') === id ? 'active' : ''} onClick={() => setSetting('venue', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <label className="toggle-row">
               <span>
                 Tepkisel katedral
@@ -3431,6 +3609,115 @@ export default function App() {
             </div>
           );
         })()}
+
+      {/* KATEDRAL MÜHRÜ (roguelike sefer) */}
+      {screen === 'seal' && (
+        <div className="page narrow" id="seal-screen">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Katedral Mührü</h1>
+          </div>
+          <div className="card seal-intro">
+            <p>
+              Beyaz taşlarla {SEAL_ROUNDS} botu sırayla yenmeye çalış. Her maçtan önce üç ründen birini seçersin; rünler sefer boyunca birikir. Bir
+              yenilgi ya da beraberlik seferi bitirir, maçtan çıkmak teslim olmak sayılır. Satranç puanını etkilemez; her zafer altın kazandırır,
+              mührü kıran {SEAL_FINAL_BONUS} altın bonus alır.
+            </p>
+            <div className="seal-stats" id="seal-stats">
+              En iyi sefer: <b>{profile.seal?.best || 0}</b>/{SEAL_ROUNDS} • Kırılan mühür: <b>{profile.seal?.done || 0}</b>
+            </div>
+          </div>
+          {!sealRun ? (
+            <div className="card center">
+              <button className="play-btn" id="btn-seal-new" onClick={sealNew}>
+                Yeni Sefer Başlat
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="seal-path" id="seal-path">
+                {Array.from({ length: SEAL_ROUNDS }, (_, i) => {
+                  const b = BOTS[sealBotIndex(i)];
+                  return (
+                    <div key={i} className={`seal-node ${i < sealRun.round ? 'won' : i === sealRun.round ? 'current' : ''}`}>
+                      <span className="seal-ava" style={{ borderColor: b.color }}>
+                        {i < sealRun.round ? '✓' : b.avatar}
+                      </span>
+                      <small>{b.name}</small>
+                    </div>
+                  );
+                })}
+              </div>
+              {sealRun.runes.length > 0 && (
+                <div className="seal-owned" id="seal-owned">
+                  {sealRun.runes.map((id, i) => {
+                    const r = runeById(id)!;
+                    return (
+                      <span key={i} className="seal-chip" title={r.desc}>
+                        {r.icon} {r.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {sealRun.offer ? (
+                <div className="card">
+                  <h2>Bir rün seç</h2>
+                  <div className="seal-offer">
+                    {sealRun.offer.map((id, i) => {
+                      const r = runeById(id)!;
+                      return (
+                        <button key={id} className="seal-rune" id={`seal-rune-${i}`} onClick={() => sealPick(id)}>
+                          <span className="seal-rune-icon">{r.icon}</span>
+                          <b>{r.name}</b>
+                          <small>{r.desc}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="card center">
+                  {(() => {
+                    const b = BOTS[sealBotIndex(sealRun.round)];
+                    return (
+                      <>
+                        <div className="mp-label">
+                          {sealRun.round + 1}. maç: {b.avatar} {b.name} ({b.elo})
+                        </div>
+                        <p className="muted">Zafer ödülü: {sealGold(sealRun, sealRun.round)} altın</p>
+                        <button className="play-btn" id="btn-seal-start" onClick={sealStart}>
+                          Maça Başla
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              <div className="center">
+                <button className="small-btn ghost" id="btn-seal-abandon" onClick={sealAbandon}>
+                  Seferi bırak
+                </button>
+              </div>
+            </>
+          )}
+          <div className="card seal-runes-all">
+            <h2>Rünler</h2>
+            <ul>
+              {RUNES.map((r) => (
+                <li key={r.id}>
+                  <b>
+                    {r.icon} {r.name}
+                  </b>{' '}
+                  {r.desc}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       {/* ÇOK OYUNCULU (ONLINE, ODA KODU) */}
       {screen === 'multiplayer' && (
@@ -3844,10 +4131,18 @@ export default function App() {
 
           {/* Online maçta ipucu ve geri al yok: düğmeler gizlenir (DOM'da kalır, motor ipucu dinleyicisi bu düğmeye bağlı) */}
           <div className={`action-row ${isOnline ? 'online' : ''}`}>
-            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline} hidden={isOnline}>
-              <span>💡</span>İpucu
+            <button
+              className="act-btn"
+              id="btn-ai-move"
+              onClick={onHint}
+              title={sealOn ? `Kâhin Gözü: ${sealHintsLeft} ipucu hakkın kaldı` : 'İpucu: en iyi hamleyi göster'}
+              disabled={!!result || isOnline || (sealOn && sealHintsLeft <= 0)}
+              hidden={isOnline}
+            >
+              <span>💡</span>
+              {sealOn ? `İpucu (${sealHintsLeft})` : 'İpucu'}
             </button>
-            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline} hidden={isOnline}>
+            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline || sealOn} hidden={isOnline}>
               <span>↶</span>Geri Al
             </button>
             {isOnline && !isSpectator && (
@@ -3884,7 +4179,7 @@ export default function App() {
             <button
               className="act-btn"
               id="btn-reset"
-              onClick={() => (isOnline ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
+              onClick={() => (isOnline || sealOn ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
               disabled={isOnline}
               title="Aynı rakiple yeni oyun"
             >
@@ -4179,6 +4474,18 @@ export default function App() {
                       Yeni Oda
                     </button>
                   </>
+                ) : sealOn ? (
+                  <button
+                    className="modal-btn primary"
+                    id="btn-seal-continue"
+                    onClick={() => {
+                      setShowResult(false);
+                      goMenu();
+                      setScreen('seal');
+                    }}
+                  >
+                    {sealRun ? 'Rün Seç' : 'Katedral Mührü'}
+                  </button>
                 ) : storyCtx ? (
                   (() => {
                     const realm = STORY[storyCtx.realm];
