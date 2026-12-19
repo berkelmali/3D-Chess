@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v2.4.0 (18 Aralık 2026)
+Son güncelleme: v2.4.1 (19 Aralık 2026)
 
 ---
 
@@ -56,7 +56,7 @@ Son güncelleme: v2.4.0 (18 Aralık 2026)
 - **+** Hikâye modu "Dört Diyarın Ustası": Mısır, Viking, Japon ve Maya diyarları, 12 rakip, diyar sonunda tema ödülü (v1.7)
 - **+** **Büyücü Düellosu:** her hamle mana verir, taş almak bir mana daha (en fazla 7). Hamleden önce bir büyü: Kraliyet Kalkanı (2), Buz Mührü (3), Diriliş (4). Botlar da büyü kullanır. Büyüyle mat ya da pat yapılamaz, öyle bir büyü bozulur. Bota karşı ve aynı ekranda 2 kişi oynanır, satranç puanını etkilemez. Yeni başarım: Büyü Ustası. (v2.0)
 - **+** Online Büyücü Düellosu: oda kurarken seçilir, büyüler hamleyle birlikte gönderilir (v2.3)
-- **+** **Katedral Mührü (roguelike sefer):** beyazla 6 botu sırayla yenme yolu; her maçtan önce 3 ründen biri seçilir (Gölge Piyonu, Yedek At, Yedek Fil, Kule Burcu, Donmuş Kule, Sersemlik Büyüsü, Kâhin Gözü, Altın Mühür), rünler birikir. Yenilgi, beraberlik ya da maçtan çıkmak seferi bitirir. Yeni başarım: Mühür Kırıcı. (v2.4)
+- **+** **Katedral Mührü (roguelike sefer):** beyazla 6 botu sırayla yenme yolu; her maçtan önce 3 ründen biri seçilir (Gölge Piyonu, Yedek At, Yedek Fil, Kule Burcu, Donmuş Kule, Sersemlik Büyüsü, Kâhin Gözü, Altın Mühür), rünler birikir. Yenilgi, beraberlik ya da maçtan çıkmak seferi bitirir; sefer maçında geri alma ve "Yeni" kapalıdır (v2.4.1). Yeni başarım: Mühür Kırıcı. (v2.4)
 - **+** Savaş Sisi (Fog of War): yalnızca kendi taşlarının gördüğü kareler aydınlık, rakip taşlar sisin içinde gizli (v2.2)
 - **+** Atomik satranç: taş alınca 3×3 alan patlar (piyonlar hariç), rakip şahı patlatan kazanır; parçalanma efekti, ışık patlaması ve patlama sesi (v2.2)
 - **+** Sunak Hâkimiyeti (King of the Hill): şahı ortadaki dört altın kareye çıkaran kazanır (v2.2)
@@ -96,11 +96,12 @@ Son güncelleme: v2.4.0 (18 Aralık 2026)
 - **+** Online geri alma isteği: rakip izin verirse son hamle geri alınır (v2.3)
 - **+** Tek tıkla rövanş: iki oyuncu da isteyince renkleri değişmiş yeni oda kendiliğinden kurulur, aynı süreyle (v2.1)
 - **+** Davet bağlantısı (cathedralmate://join/KOD): tıklayınca oyun açılır ve odaya katılır (v2.3)
-- **+** Rastgele rakip bulma: aynı süre ayarını seçen iki oyuncu eşleşir (v2.3)
+- **+** Rastgele rakip bulma: aynı süre ayarını seçen iki oyuncu eşleşir (v2.3). Büyücü Düellosu işaretliyse yalnızca düello arayanlarla eşleşir (v2.4.1)
 - **+** Arkadaş listesi: kullanıcı adıyla ekleme, çevrimiçi durumu, tek tıkla maç daveti (hesap gerekir) (v2.3)
 - **+** Hazır mesajlar: 10 kalıp mesaj, baloncuk olarak görünür, serbest yazı yok (v2.3)
 - **+** Ping ve bağlantı göstergesi (v2.3)
 - **+** İzleyici modu: oda koduyla üçüncü kişi maçı canlı izler, oyunculara izleyici sayısı görünür (v2.3)
+- **+** Geri alma, izleyicide henüz oynatılmamış hamleler varken onaylansa da izleyicinin tahtası oyuncularla aynı kalır (v2.4.1)
 - Bas-konuş sesli sohbet (WebRTC): **bekletiliyor**, güvenilir bağlantı için TURN sunucusu gerekir
 - **+** Maç tekrarı: biten bir maçın kodu "İzle / Tekrar" ile girilince maç baştan oynatılır (v2.3)
 - Liderlik tablosu, maç arşivi ve dereceli maçlar: **bekletiliyor** (Berk'in kararı, 18 Aralık 2026). Sunucu taraflı doğrulama için Firebase Blaze (ücretli) plan gerekir.

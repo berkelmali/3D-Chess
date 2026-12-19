@@ -328,6 +328,7 @@ export async function findMatch(
   rating: number,
   clockId: string,
   clock: RoomClock | null,
+  mode: RoomMode,
   onMatched: (r: { code: string; uid: string; color: Color; host: boolean; oppName: string; oppRating: number; room?: Room }) => void,
   onError: (e: unknown) => void
 ): Promise<MatchHandle> {
@@ -336,7 +337,9 @@ export async function findMatch(
   const meRef = ref(db, `queue/${uid}`);
   let done = false;
   let busy = false;
-  const entry: QueueEntry = { name: name.slice(0, 18) || 'Oyuncu', rating: Math.round(rating), clock: clockId, ts: serverTimestamp() as unknown as number };
+  // aynı süre ayarı ve aynı oyun türü (klasik / Büyücü Düellosu) seçenler eşleşir
+  const queueKey = mode === 'duel' ? `${clockId}|duel` : clockId;
+  const entry: QueueEntry = { name: name.slice(0, 18) || 'Oyuncu', rating: Math.round(rating), clock: queueKey, ts: serverTimestamp() as unknown as number };
   await withTimeout(set(meRef, entry), 15000, 'Bağlantı zaman aşımı');
   await onDisconnect(meRef).remove();
   const finish = async () => {
@@ -368,7 +371,7 @@ export async function findMatch(
     const mine = all[uid];
     if (!mine || typeof mine.ts !== 'number' || mine.match) return;
     const cands = Object.entries(all)
-      .filter(([k, e]) => k !== uid && e && !e.match && e.clock === clockId && typeof e.ts === 'number' && (e.ts < mine.ts || (e.ts === mine.ts && k < uid)))
+      .filter(([k, e]) => k !== uid && e && !e.match && e.clock === queueKey && typeof e.ts === 'number' && (e.ts < mine.ts || (e.ts === mine.ts && k < uid)))
       .sort((a, b) => a[1].ts - b[1].ts);
     if (!cands.length) return;
     const [oppUid, opp] = cands[0];
@@ -383,7 +386,7 @@ export async function findMatch(
     if (!lock.committed) return;
     let roomCode: string | null = null;
     try {
-      const created = await createRoom(entry.name, entry.rating, 'random', clock);
+      const created = await createRoom(entry.name, entry.rating, 'random', clock, mode);
       roomCode = created.code;
       // rakip o arada sıradan çıktıysa kurallar yazmayı reddeder: bu da "talep başarısız" demektir
       const tx = await runTransaction(ref(db, `queue/${oppUid}/match`), (cur) => (cur == null ? created.code : undefined)).catch(() => ({ committed: false }));

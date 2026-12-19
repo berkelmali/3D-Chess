@@ -225,6 +225,7 @@
 "Süresiz": "No clock",
 "için rakip bekleniyor": "waiting for an opponent",
 "Aynı süre ayarını seçmiş biri sıraya girince maç kendiliğinden başlar.": "The match starts automatically when someone with the same clock setting joins the queue.",
+"Aynı süre ayarını ve aynı oyun türünü seçmiş biri sıraya girince maç kendiliğinden başlar.": "The match starts automatically when someone with the same clock setting and game type joins the queue.",
 "İptal": "Cancel",
 "Oda kodun": "Your room code",
 "Oda kodu kopyalandı": "Room code copied",

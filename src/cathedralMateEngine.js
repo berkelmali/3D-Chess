@@ -6521,6 +6521,15 @@ export function initCathedralMate() {
       remoteMoveQueue.push([fr, fc, tr, tc, promo || 'queen', spell || null]);
       return true;
     };
+    // Online geri alma: silinen hamleler henüz kuyrukta bekliyorsa (oynatılmadıysa) kuyruktan atılır.
+    // target = geri almadan sonra kalacak toplam yarım hamle sayısı
+    window.cathedralMate.trimRemoteQueue = (target) => {
+      if (!onlineMode) return 0;
+      const keep = Math.max(0, (target | 0) - moveHistory.length);
+      const dropped = Math.max(0, remoteMoveQueue.length - keep);
+      if (dropped) remoteMoveQueue.length = keep;
+      return dropped;
+    };
     // Online geri alma (iki taraf onaylayınca) ve izleyici için: son k yarım hamleyi geri al
     window.cathedralMate.undoPlies = (k = 1) => {
       if (!gameActive || !onlineMode) return false;

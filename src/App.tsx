@@ -35,7 +35,7 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -244,6 +244,7 @@ const ONLINE_DRAW_REWARD = 25;
 type CathedralMateApi = {
   applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string, spell?: { s: string; r: number; c: number } | null) => boolean;
   undoPlies?: (k: number) => boolean;
+  trimRemoteQueue?: (target: number) => number;
   resolvePromotion?: (type: string | null) => boolean;
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
   toggleUI?: (force?: boolean) => void;
@@ -1935,6 +1936,8 @@ export default function App() {
           removedMin = null;
           sess.ts.length = Math.min(sess.ts.length, target);
           lastMoveIdx = target - 1;
+          // henüz oynatılmamış (kuyrukta bekleyen) silinmiş hamleler atılır, oynatılmış olanlar geri alınır
+          api().trimRemoteQueue?.(target);
           const ply = api().getGameState?.()?.ply ?? 0;
           if (ply > target) api().undoPlies?.(ply - target);
           setTakebackReq(null);
@@ -2174,17 +2177,19 @@ export default function App() {
       const p = profileRef.current;
       const cfg = CLOCKS.find((c) => c.id === mpClock);
       const clock = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+      const duelMode: 'duel' | 'standard' = mpDuel ? 'duel' : 'standard';
       setMpView('searching');
       matchRef.current = await mod.findMatch(
         p.name,
         p.rating,
         mpClock,
         clock,
+        duelMode,
         (m) => {
           matchRef.current = null;
           if (m.host) {
             // ev sahibi: rakip odaya katılınca maç başlar
-            const sess: OnlineSession = { code: m.code, uid: m.uid, color: m.color, unsubs: [], host: true, clock, ts: [], mode: 'standard', joinedAt: 0 };
+            const sess: OnlineSession = { code: m.code, uid: m.uid, color: m.color, unsubs: [], host: true, clock, ts: [], mode: duelMode, joinedAt: 0 };
             onlineRef.current = sess;
             let started = false;
             const unsub = mod.watchRoom(m.code, (room) => {
@@ -2194,13 +2199,13 @@ export default function App() {
                 unsub();
                 sess.unsubs = [];
                 play('start');
-                startOnlineGame(mod, m.code, m.uid, m.color, room.guestName || m.oppName, room.guestRating || m.oppRating, { host: true, clock });
+                startOnlineGame(mod, m.code, m.uid, m.color, room.guestName || m.oppName, room.guestRating || m.oppRating, { host: true, clock, mode: duelMode });
               }
             });
             sess.unsubs.push(unsub);
           } else {
             play('start');
-            startOnlineGame(mod, m.code, m.uid, m.color, m.oppName, m.oppRating, { clock: m.room?.clock || null });
+            startOnlineGame(mod, m.code, m.uid, m.color, m.oppName, m.oppRating, { clock: m.room?.clock || null, mode: m.room?.mode || 'standard' });
           }
         },
         (e) => {
@@ -3732,14 +3737,14 @@ export default function App() {
             <div className="card center" id="mp-searching">
               <div className="mp-label">Rastgele rakip aranıyor</div>
               <div className="waiting-dots">
-                {CLOCKS.find((c) => c.id === mpClock)?.label || 'Süresiz'} için rakip bekleniyor
+                {CLOCKS.find((c) => c.id === mpClock)?.label || 'Süresiz'}{mpDuel ? ' Büyücü Düellosu' : ''} için rakip bekleniyor
                 <span className="thinking-dots" style={{ ['--bot-color' as string]: '#4ea8de' }}>
                   <i />
                   <i />
                   <i />
                 </span>
               </div>
-              <p>Aynı süre ayarını seçmiş biri sıraya girince maç kendiliğinden başlar.</p>
+              <p>Aynı süre ayarını ve aynı oyun türünü seçmiş biri sıraya girince maç kendiliğinden başlar.</p>
               <button className="modal-btn ghost" id="btn-cancel-search" onClick={cancelWaiting}>
                 İptal
               </button>
@@ -4180,7 +4185,7 @@ export default function App() {
               className="act-btn"
               id="btn-reset"
               onClick={() => (isOnline || sealOn ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
-              disabled={isOnline}
+              disabled={isOnline || sealOn}
               title="Aynı rakiple yeni oyun"
             >
               <span>⟳</span>Yeni
