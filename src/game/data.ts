@@ -11,6 +11,8 @@ export type Bot = {
   reward: number;
   quote: string;
   description: string;
+  /** Oyun tarzı: açılış repertuvarı (başlangıçtan UCI hamle dizileri) ve saldırganlık (-1 savunmacı … +1 saldırgan) */
+  style?: { label: string; aggression: number; book: string[] };
 };
 
 export const BOTS: Bot[] = [
@@ -24,7 +26,8 @@ export const BOTS: Bot[] = [
     color: '#7bd389',
     reward: 15,
     quote: 'Taşlar ne tarafa gidiyordu?',
-    description: 'Kurallara yeni alışıyor. Sık sık taş hediye eder.'
+    description: 'Kurallara yeni alışıyor. Sık sık taş hediye eder.',
+    style: { label: 'Meraklı: piyonlarla merkez', aggression: 0, book: ['e2e4 e7e5', 'd2d4 d7d5', 'e2e4 e7e5 d2d4', 'g1f3 d7d5'] }
   },
   {
     id: 'kaan',
@@ -36,7 +39,12 @@ export const BOTS: Bot[] = [
     color: '#5bc0eb',
     reward: 30,
     quote: 'Bir iki numaram var.',
-    description: 'Basit tuzakları görür ama dikkatsizdir.'
+    description: 'Basit tuzakları görür ama dikkatsizdir.',
+    style: {
+      label: 'Saldırgan: Şah Gambiti, Kızarmış Ciğer',
+      aggression: 0.7,
+      book: ['e2e4 e7e5 f2f4', 'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 f3g5', 'd2d4 e7e5', 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5', 'c2c4 e7e5', 'g1f3 d7d5']
+    }
   },
   {
     id: 'arda',
@@ -48,7 +56,12 @@ export const BOTS: Bot[] = [
     color: '#f4d35e',
     reward: 55,
     quote: 'Savunma en iyi saldırıdır.',
-    description: 'Sağlam oynar, açıkta kalan taşı affetmez.'
+    description: 'Sağlam oynar, açıkta kalan taşı affetmez.',
+    style: {
+      label: 'Savunmacı: Caro-Kann, Vezir Gambiti Reddi',
+      aggression: -0.6,
+      book: ['e2e4 c7c6 d2d4 d7d5', 'd2d4 d7d5 c2c4 e7e6 b1c3 g8f6', 'c2c4 e7e6', 'g1f3 d7d5', 'd2d4 d7d5 c2c4 e7e6']
+    }
   },
   {
     id: 'selin',
@@ -60,7 +73,12 @@ export const BOTS: Bot[] = [
     color: '#c77dff',
     reward: 90,
     quote: 'Üç hamle sonrasını şimdiden görüyorum.',
-    description: 'Taktiklerde güçlüdür, hatalarınızı cezalandırır.'
+    description: 'Taktiklerde güçlüdür, hatalarınızı cezalandırır.',
+    style: {
+      label: 'Tuzakçı: İtalyan, Englund Gambiti',
+      aggression: 0.35,
+      book: ['e2e4 e7e5 g1f3 b8c6 f1c4 f8c5', 'd2d4 e7e5', 'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6', 'c2c4 e7e5 b1c3 g8f6', 'g1f3 d7d5 g2g3 c7c5']
+    }
   },
   {
     id: 'doruk',
@@ -72,7 +90,18 @@ export const BOTS: Bot[] = [
     color: '#ff9f1c',
     reward: 140,
     quote: 'Katedralin efendisi benim.',
-    description: 'Derin hesaplar, oyun sonlarını çok iyi bilir.'
+    description: 'Derin hesaplar, oyun sonlarını çok iyi bilir.',
+    style: {
+      label: 'Klasik: İspanyol, Najdorf',
+      aggression: 0,
+      book: [
+        'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1',
+        'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6',
+        'd2d4 g8f6 c2c4 e7e6 b1c3 f8b4',
+        'c2c4 g8f6 b1c3 e7e5',
+        'g1f3 d7d5 d2d4 g8f6'
+      ]
+    }
   },
   {
     id: 'malakar',
@@ -84,7 +113,18 @@ export const BOTS: Bot[] = [
     color: '#ff3b3b',
     reward: 220,
     quote: 'Henüz kimse beni yenemedi.',
-    description: 'Tam güç. Her hamlesi için uzun uzun düşünür.'
+    description: 'Tam güç. Her hamlesi için uzun uzun düşünür.',
+    style: {
+      label: 'Keskin: Sicilya Dragon, Şah Hint',
+      aggression: 0.45,
+      book: [
+        'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6',
+        'd2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6',
+        'e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g7g6',
+        'c2c4 g8f6 b1c3 g7g6',
+        'g1f3 g8f6 c2c4 g7g6'
+      ]
+    }
   }
 ];
 
@@ -464,8 +504,58 @@ export const REASON_TEXT: Record<string, string> = {
   material: 'Yetersiz taş',
   resign: 'Teslim oldu',
   abandon: 'Rakip maçtan ayrıldı',
-  timeout: 'Süre doldu'
+  timeout: 'Süre doldu',
+  agreement: 'Anlaşmalı beraberlik',
+  explosion: 'Şah patladı',
+  hill: 'Şah sunağa çıktı'
 };
+
+/** Büyücü rütbeleri: puana göre unvan */
+export const RANKS: { min: number; name: string; icon: string }[] = [
+  { min: 0, name: 'Çırak', icon: '🕯️' },
+  { min: 800, name: 'Kâhin', icon: '🔮' },
+  { min: 1200, name: 'Şövalye', icon: '🛡️' },
+  { min: 1600, name: 'Katedral Muhafızı', icon: '🏰' },
+  { min: 2000, name: 'Başbüyücü', icon: '🧙' }
+];
+export function rankFor(rating: number) {
+  let r = RANKS[0];
+  for (const x of RANKS) if (rating >= x.min) r = x;
+  const i = RANKS.indexOf(r);
+  const next = RANKS[i + 1] || null;
+  return { ...r, index: i, next };
+}
+
+/** Oyun modları (bot ve aynı ekranda 2 kişi maçları için) */
+export type GameMode = 'classic' | 'duel' | 'chess960' | 'koth' | 'atomic' | 'fog';
+export const GAME_MODES: { id: GameMode; label: string; note: string }[] = [
+  { id: 'classic', label: 'Klasik', note: '' },
+  {
+    id: 'duel',
+    label: 'Büyücü Düellosu',
+    note: 'Her hamle mana verir, taş almak bir mana daha. Hamlenden önce bir büyü yapabilirsin: Kalkan, Buz Mührü, Diriliş. Satranç puanını etkilemez.'
+  },
+  {
+    id: 'chess960',
+    label: 'Chess960',
+    note: 'Arka sıradaki taşlar 960 dizilimden birine rastgele yerleşir, ezber açılış yok. Rok için şahı seçip kendi kalesine tıkla. Satranç puanını etkilemez.'
+  },
+  {
+    id: 'koth',
+    label: 'Sunak Hâkimiyeti',
+    note: 'Şahını tahtanın ortasındaki dört altın kareden birine çıkaran anında kazanır. Mat da geçerli. Satranç puanını etkilemez.'
+  },
+  {
+    id: 'atomic',
+    label: 'Atomik',
+    note: 'Taş alınca o kare patlar: alan taş, alınan taş ve çevredeki piyon dışı bütün taşlar yok olur. Rakip şahı patlatan kazanır, şah taş alamaz. Satranç puanını etkilemez.'
+  },
+  {
+    id: 'fog',
+    label: 'Savaş Sisi',
+    note: 'Yalnızca kendi taşlarının görebildiği kareler aydınlık; rakip taşlar sisin içinde gizli. Satranç puanını etkilemez.'
+  }
+];
 
 /** Süre kontrolleri: base dakika, inc saniye */
 export const CLOCKS: { id: string; label: string; base: number; inc: number }[] = [

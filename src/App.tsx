@@ -1,3 +1,7 @@
+import { loadOpenings, openingAt, type OpeningName } from './game/openings';
+import { setLanguage, getLanguage } from './game/i18n';
+import { importPosition, type ImportedPosition } from './game/pgn';
+import { toFEN } from './game/chessAI.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { initCathedralMate } from './cathedralMateEngine.js';
 import {
@@ -16,19 +20,22 @@ import {
   CLOCKS,
   HOTSEAT_BOT,
   STORY,
-  type Bot
+  type Bot,
+  GAME_MODES,
+  rankFor,
+  type GameMode
 } from './game/data';
-import { analyzeGame, createRunner, CLASS_INFO, fmtEval, winPercent, type Analysis } from './game/analysis';
+import { analyzeGame, createRunner, CLASS_INFO, fmtEval, winPercent, clampEval, isSacrifice, isBrilliant, type Analysis } from './game/analysis';
 import { boardThumbnail } from './game/themes.js';
 import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, type Profile } from './game/profile';
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
-import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, newOnes, grant, type Achievement } from './game/achievements';
+import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, puzzleAchievements, newOnes, grant, type Achievement } from './game/achievements';
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '2.4.1';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -48,7 +55,10 @@ function fmtClock(ms: number) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-function buildPgn(sans: string[], o: { white: string; black: string; winner: 'w' | 'b' | 'draw' | null; event: string }) {
+function buildPgn(
+  sans: string[],
+  o: { white: string; black: string; winner: 'w' | 'b' | 'draw' | null; event: string; fen?: string | null; variant?: string | null }
+) {
   const res = o.winner === 'w' ? '1-0' : o.winner === 'b' ? '0-1' : o.winner === 'draw' ? '1/2-1/2' : '*';
   const d = new Date();
   const date = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
@@ -59,10 +69,21 @@ function buildPgn(sans: string[], o: { white: string; black: string; winner: 'w'
     `[Date "${date}"]`,
     `[White "${esc(o.white)}"]`,
     `[Black "${esc(o.black)}"]`,
-    `[Result "${res}"]`
+    `[Result "${res}"]`,
+    ...(o.variant ? [`[Variant "${o.variant}"]`] : []),
+    ...(o.fen ? ['[SetUp "1"]', `[FEN "${o.fen}"]`] : [])
   ].join('\n');
   const body: string[] = [];
-  sans.forEach((san, i) => body.push(i % 2 === 0 ? `${i / 2 + 1}. ${san}` : san));
+  // başlangıç FEN'i siyahın sırasıyla başlıyorsa numaralandırma "N... hamle" ile başlar
+  const fp = o.fen ? o.fen.split(' ') : null;
+  const blackFirst = fp ? fp[1] === 'b' : false;
+  const firstNo = fp ? Math.max(1, parseInt(fp[5], 10) || 1) : 1;
+  sans.forEach((san, i) => {
+    const k = i + (blackFirst ? 1 : 0);
+    const no = firstNo + Math.floor(k / 2);
+    if (k % 2 === 0) body.push(`${no}. ${san}`);
+    else body.push(i === 0 ? `${no}... ${san}` : san);
+  });
   body.push(res);
   const lines: string[] = [];
   let line = '';
@@ -99,9 +120,85 @@ const PROMO_OPTIONS: { type: string; label: string }[] = [
   { type: 'bishop', label: 'Fil' },
   { type: 'knight', label: 'At' }
 ];
-import { play, setSoundEnabled, setVolume } from './game/sound';
+import {
+  RUNES,
+  SEAL_ROUNDS,
+  SEAL_FINAL_BONUS,
+  loadRun,
+  saveRun,
+  newRun,
+  offerRunes,
+  runeById,
+  sealPosition,
+  sealBotIndex,
+  sealThinkLevel,
+  sealHints,
+  sealGold,
+  type SealRun,
+  type RuneId
+} from './game/seal';
+import { play, setSoundEnabled, setVolume, setSpatialSound, startCrackle, stopCrackle } from './game/sound';
+// Taşın tahtadaki sütununa göre stereo konum (kamera oyuncunun arkasında; siyahta ters)
+const panFor = (col: number, pc: 'w' | 'b') => ((col - 3.5) / 3.5) * 0.75 * (pc === 'b' ? -1 : 1);
+import {
+  dailyPuzzle,
+  practicePuzzle,
+  parseFen,
+  dayKey,
+  dayDiff,
+  themeLabels,
+  puzzleUrl,
+  WEEKDAY_NAMES,
+  WEEKDAY_LEVEL,
+  DAILY_REWARD,
+  DAILY_STREAK_BONUS,
+  PRACTICE_REWARD,
+  rushPuzzle,
+  RUSH_SECONDS,
+  RUSH_LIVES,
+  RUSH_START_RATING,
+  RUSH_STEP,
+  RUSH_GOLD_PER,
+  type Puzzle
+} from './game/puzzles';
+import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal';
+
+type SpellId = 'freeze' | 'shield' | 'revive';
+type DuelState = {
+  active: boolean;
+  mana: { w: number; b: number };
+  max: number;
+  cast: boolean;
+  turn: 'w' | 'b';
+  targeting: SpellId | null;
+  frozen: { r: number; c: number; by: 'w' | 'b' } | null;
+  shield: { r: number; c: number; by: 'w' | 'b' } | null;
+  canRevive: { w: boolean; b: boolean };
+};
+const SPELLS: { id: SpellId; name: string; icon: string; cost: number; key: string; desc: string }[] = [
+  { id: 'shield', name: 'Kraliyet Kalkanı', icon: '🛡', cost: 2, key: '1', desc: 'Kendi taşın (şah hariç) rakibin sıradaki turunda alınamaz.' },
+  { id: 'freeze', name: 'Buz Mührü', icon: '❄', cost: 3, key: '2', desc: 'Rakibin bir taşı (şah hariç) onun sıradaki turunda oynayamaz.' },
+  { id: 'revive', name: 'Diriliş', icon: '✚', cost: 4, key: '3', desc: 'Kaybettiğin bir piyon kendi 2. sırandaki boş bir kareye geri döner.' }
+];
+const SQ = (r: number, c: number) => 'abcdefgh'[c] + (8 - r);
+
+type PuzzleCtx = {
+  puzzle: Puzzle;
+  kind: 'daily' | 'practice' | 'rush';
+  day: string;
+  weekday: number;
+  /** Günlük bulmaca bugün zaten çözülmüşse tekrar oynanır, ödül yok */
+  replay: boolean;
+  mistakes: number;
+  hint: number;
+  revealed: boolean;
+  status: 'play' | 'wrong' | 'correct' | 'solved' | 'revealed' | 'error';
+  idx: number;
+  reward?: number;
+  note?: string;
+};
 type MoveEntry = { san: string; color: 'w' | 'b'; capturedType: string | null };
 type GameResult = {
   outcome: 'win' | 'loss' | 'draw';
@@ -118,18 +215,71 @@ type GameResult = {
 };
 
 type OnlineModule = typeof import('./game/online');
+import type { Room } from './game/online';
 type AccountModule = typeof import('./game/account');
-type OnlineSession = { code: string; uid: string; color: 'w' | 'b'; unsubs: (() => void)[] };
+type OnlineSession = {
+  code: string;
+  uid: string;
+  color: 'w' | 'b';
+  unsubs: (() => void)[];
+  /** odayı kuran mı (rövanş odasını o kurar) */
+  host: boolean;
+  clock: { base: number; inc: number } | null;
+  /** hamle sırasına göre sunucu zamanları (ms) */
+  ts: number[];
+  /** rövanş için yeni oda kuruluyor/katılınıyor */
+  rematchBusy?: boolean;
+  /** Büyücü Düellosu odası */
+  mode: 'standard' | 'duel';
+  /** yalnızca izleyen (hamle yapamaz, sonuç profili etkilemez) */
+  spectator?: boolean;
+  /** izleyici için oyuncu adları */
+  names?: { w: string; b: string };
+  /** odaya girildiği sunucu zamanı: daha eski sohbet mesajları baloncuk olarak gösterilmez */
+  joinedAt: number;
+};
 const ONLINE_WIN_REWARD = 60;
 const ONLINE_DRAW_REWARD = 25;
 
 type CathedralMateApi = {
-  applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string) => boolean;
+  applyRemoteMove?: (fr: number, fc: number, tr: number, tc: number, promo?: string, spell?: { s: string; r: number; c: number } | null) => boolean;
+  undoPlies?: (k: number) => boolean;
+  trimRemoteQueue?: (target: number) => number;
   resolvePromotion?: (type: string | null) => boolean;
   endGameRemote?: (o: { result: 'w' | 'b' | 'draw'; reason: string }) => boolean;
   toggleUI?: (force?: boolean) => void;
   enterMenu?: (kind?: string) => void;
-  startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online?: boolean; hotseat?: boolean }) => void;
+  startGame?: (o: {
+    color: 'w' | 'b';
+    level: number;
+    cinematic: boolean;
+    online?: boolean;
+    hotseat?: boolean;
+    spectator?: boolean;
+    duel?: boolean;
+    variant?: string;
+    variant960?: number | null;
+    style?: Bot['style'] | null;
+  }) => void;
+  duelSelectSpell?: (spell: SpellId | null) => boolean;
+  getDuelState?: () => DuelState;
+  runeBurst?: (r: number, c: number) => void;
+  startPosition?: (o: {
+    cells: unknown;
+    turn: 'w' | 'b';
+    ep: { r: number; c: number } | null;
+    color: 'w' | 'b';
+    level: number;
+    cinematic: boolean;
+    hotseat: boolean;
+    halfmove: number;
+    style?: Bot['style'] | null;
+  }) => boolean;
+  getVariantState?: () => { variant: string; variant960: number | null; castle: { k: number; kr: number; qr: number } | null };
+  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[] }) => boolean;
+  puzzleHint?: (showTarget?: boolean) => string | null;
+  puzzleReveal?: () => boolean;
+  getPuzzleState?: () => { idx: number; total: number; done: boolean; next: string | null } | null;
   setCoordinates?: (v: boolean) => void;
   getHistory?: () => Parameters<typeof analyzeGame>[0];
   getGameState?: () => {
@@ -138,6 +288,8 @@ type CathedralMateApi = {
     currentTurn: 'w' | 'b';
     ply: number;
     animating: boolean;
+    enPassantTarget?: { r: number; c: number } | null;
+    halfmove?: number;
     cells: ({ type: string; color: 'w' | 'b' } | null)[][];
   };
   resign?: () => boolean;
@@ -148,6 +300,7 @@ type CathedralMateApi = {
   setAnimSpeed?: (mode: string) => void;
   setGraphicsQuality?: (q: string) => void;
   setAtmosphere?: (v: boolean) => void;
+  setVenue?: (id: string) => string;
 };
 
 /** Şah matta sonuç penceresi, şahın devrilme sahnesi bitince açılır; hızlı modlarda daha erken */
@@ -192,6 +345,14 @@ export default function App() {
   const [colorChoice, setColorChoice] = useState<'w' | 'random' | 'b'>('w');
   const [playerColor, setPlayerColor] = useState<'w' | 'b'>('w');
   const [moves, setMoves] = useState<MoveEntry[]>([]);
+  // FEN/PGN'den başlama
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const customRef = useRef<ImportedPosition | null>(null);
+  const startFenRef = useRef<string | null>(null);
+  // Oynanan açılışın adı (kitaptan çıkınca son bulunan ad kalır)
+  const [opening, setOpening] = useState<OpeningName | null>(null);
   const [thinking, setThinking] = useState(false);
   const [check, setCheck] = useState<{ color: 'w' | 'b'; escapeMoves: number } | null>(null);
   const [checkFlash, setCheckFlash] = useState(0);
@@ -201,6 +362,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [goldAnim, setGoldAnim] = useState(0);
   const [promo, setPromo] = useState<{ color: 'w' | 'b' } | null>(null);
+  // Bulmacalar
+  const [pz, setPz] = useState<PuzzleCtx | null>(null);
+  const pzRef = useRef<PuzzleCtx | null>(null);
+  pzRef.current = pz;
   // Satranç saati (bot ve aynı ekran maçları)
   const [clockOn, setClockOn] = useState<{ base: number; inc: number } | null>(null);
   const clockOnRef = useRef(clockOn);
@@ -213,6 +378,21 @@ export default function App() {
   const [update, setUpdate] = useState<{ tag: string; url: string } | null>(null);
   // Hikâye modu
   const [storyCtx, setStoryCtx] = useState<{ realm: number; idx: number } | null>(null);
+  // Büyücü Düellosu: bot seçiminde mod, maç içinde mana/büyü durumu
+  // Oyun modu seçimi (Klasik, Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik, Savaş Sisi)
+  const [modeChoice, setModeChoice] = useState<GameMode>(() => {
+    const saved = localStorage.getItem('cm_game_mode') as GameMode | null;
+    if (saved && GAME_MODES.some((m) => m.id === saved)) return saved;
+    return localStorage.getItem('cm_duel_mode') === '1' ? 'duel' : 'classic';
+  });
+  const modeChoiceRef = useRef(modeChoice);
+  modeChoiceRef.current = modeChoice;
+  const [modeOn, setModeOn] = useState<GameMode>('classic');
+  const modeOnRef = useRef<GameMode>('classic');
+  const duelOn = modeOn === 'duel';
+  // Klasik dışındaki modlar Elo'yu etkilemez; analiz, değerlendirme çubuğu ve PGN kapalı
+  const specialMode = modeOn !== 'classic';
+  const [duel, setDuel] = useState<DuelState | null>(null);
   const storyRef = useRef(storyCtx);
   storyRef.current = storyCtx;
   const [storyRealm, setStoryRealm] = useState(0);
@@ -238,15 +418,47 @@ export default function App() {
   // Online çok oyunculu
   const onlineRef = useRef<OnlineSession | null>(null);
   const onlineModRef = useRef<OnlineModule | null>(null);
-  const [mpView, setMpView] = useState<'home' | 'waiting'>('home');
+  const [mpView, setMpView] = useState<'home' | 'waiting' | 'searching'>('home');
+  // Katedral Mührü (roguelike sefer)
+  const [sealRun, setSealRun] = useState<SealRun | null>(() => loadRun());
+  const sealPendingRef = useRef<SealRun | null>(null);
+  const sealMatchRef = useRef<SealRun | null>(null);
+  const [sealHintsLeft, setSealHintsLeft] = useState(0);
+  const [sealOn, setSealOn] = useState(false);
+  const [mpDuel, setMpDuel] = useState(false);
+  // v2.3: hazır mesajlar, ping, geri alma isteği, izleyiciler, eşleşme, arkadaşlar
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatBubbles, setChatBubbles] = useState<{ id: string; who: string; text: string; mine: boolean }[]>([]);
+  const lastChatRef = useRef(0);
+  const [ping, setPing] = useState<number | null>(null);
+  const [netDown, setNetDown] = useState(false);
+  const [takebackReq, setTakebackReq] = useState<{ mine: boolean; ply: number } | null>(null);
+  const takebackReqRef = useRef(takebackReq);
+  takebackReqRef.current = takebackReq;
+  const lastTakebackPlyRef = useRef(-10);
+  const [specCount, setSpecCount] = useState(0);
+  const matchRef = useRef<{ cancel: () => Promise<void> } | null>(null);
+  const [friends, setFriends] = useState<{ uid: string; name: string; on: boolean }[]>([]);
+  const [friendInput, setFriendInput] = useState('');
+  const [friendBusy, setFriendBusy] = useState(false);
+  const [invites, setInvites] = useState<{ from: string; name: string; code: string; ts: number }[]>([]);
+  const pendingInviteRef = useRef<{ to: string } | null>(null);
   const [mpCode, setMpCode] = useState('');
   const [joinInput, setJoinInput] = useState('');
   const [mpBusy, setMpBusy] = useState<string | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
   const [mpColor, setMpColor] = useState<'w' | 'random' | 'b'>('random');
+  const [mpClock, setMpClock] = useState('none');
+  // Online: beraberlik teklifi ve rövanş
+  const [drawOffer, setDrawOffer] = useState<{ mine: boolean; ply: number } | null>(null);
+  const lastOfferPlyRef = useRef(-10);
+  const drawOfferRef = useRef(drawOffer);
+  drawOfferRef.current = drawOffer;
+  const [rematch, setRematch] = useState<{ me: boolean; opp: boolean }>({ me: false, opp: false });
   const [oppOffline, setOppOffline] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(Date.now());
   const isOnline = bot.id === 'online';
+  const isSpectator = isOnline && Boolean(onlineRef.current?.spectator);
 
   // Mağaza
   const [shopTab, setShopTab] = useState<'themes' | 'pieces' | 'boards'>('themes');
@@ -335,6 +547,7 @@ export default function App() {
     const pieces = PIECE_SKINS.find((s) => s.id === (previewPieces || p.equippedPieces)) || PIECE_SKINS[0];
     const board = BOARD_SKINS.find((s) => s.id === (previewBoard || p.equippedBoards)) || BOARD_SKINS[0];
     api().applySkin?.({ pieces, board });
+    setMusicTheme(musicThemeForBoard(board.id));
   }, []);
 
   /** Hesapla giriş yapıldığında (ya da kayıtlı oturum açılışta geri yüklendiğinde) profili hesaba geçirir */
@@ -460,7 +673,24 @@ export default function App() {
     api().setAnimSpeed?.(profile.settings.animSpeed);
     api().setGraphicsQuality?.(profile.settings.gfx);
     api().setAtmosphere?.(profile.settings.atmosphere !== false);
+    api().setVenue?.(profile.settings.venue || 'cathedral');
+    setSpatialSound(profile.settings.sound3d !== false);
+    setLanguage(profile.settings.lang === 'en' ? 'en' : 'tr');
+    setMusicVolume(profile.settings.musicVolume ?? 0.5);
+    setMusicEnabled(profile.settings.music !== false);
   }, [profile.settings, engineReady]);
+
+  // Müzik: tarayıcı ses bağlamı ilk tıklamada açılabilir, o an başlat
+  useEffect(() => {
+    (window as unknown as { __cmMusic?: () => unknown }).__cmMusic = musicState;
+    const kick = () => kickMusic();
+    window.addEventListener('pointerdown', kick);
+    window.addEventListener('keydown', kick);
+    return () => {
+      window.removeEventListener('pointerdown', kick);
+      window.removeEventListener('keydown', kick);
+    };
+  }, []);
 
   // Motor olayları
   useEffect(() => {
@@ -477,7 +707,7 @@ export default function App() {
         return next;
       });
       const co = clockOnRef.current;
-      if (co && co.inc > 0 && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
+      if (co && co.inc > 0 && !onlineRef.current && (d.color === 'w' || d.color === 'b') && d.ply > 2) clockRef.current[d.color as 'w' | 'b'] += co.inc * 1000;
       if (botRef.current.id !== 'hotseat') {
         if (d.color !== playerColorRef.current && d.capturedType === 'queen') lostQueenRef.current = true;
         if (d.color === playerColorRef.current) {
@@ -490,16 +720,25 @@ export default function App() {
         }
       }
       const sess = onlineRef.current;
-      if (sess && onlineModRef.current && d.color === sess.color) {
+      if (sess && !sess.spectator && onlineModRef.current && d.color === sess.color && drawOfferRef.current && !drawOfferRef.current.mine) {
+        // rakibin teklifine hamleyle cevap vermek teklifi reddetmektir
+        onlineModRef.current.clearOffer(sess.code);
+      }
+      if (sess && !sess.spectator && takebackReqRef.current && onlineModRef.current) {
+        // yeni bir hamle bekleyen geri alma isteğini geçersiz kılar
+        onlineModRef.current.clearTakeback(sess.code);
+      }
+      if (sess && !sess.spectator && onlineModRef.current && d.color === sess.color) {
         onlineModRef.current
-          .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c], d.promotionType)
+          .sendMove(sess.code, d.ply - 1, sess.uid, [d.from.r, d.from.c], [d.to.r, d.to.c], d.promotionType, d.spell || null)
           .catch(() => setMpError('Hamle gönderilemedi. İnternet bağlantını kontrol et.'));
       }
       if (d.san.includes('#') || d.san.includes('+')) return; // şah sesi ayrıca çalınır
-      if (d.promotion) play('promote');
-      else if (d.capture) play('capture');
-      else if (d.castle) play('castle');
-      else play('move');
+      const pan = panFor(d.to.c, playerColorRef.current);
+      if (d.promotion) play('promote', pan);
+      else if (d.capture) play('capture', pan);
+      else if (d.castle) play('castle', pan);
+      else play('move', pan);
     };
     const onUndo = (e: Event) => {
       const d = (e as CustomEvent).detail;
@@ -527,8 +766,8 @@ export default function App() {
       setPromo(null);
       const pc = playerColorRef.current;
       const b = botRef.current;
-      if (b.id === 'hotseat') {
-        // Aynı ekranda iki kişi: altın, puan ve istatistik yok
+      if (b.id === 'hotseat' || onlineRef.current?.spectator) {
+        // Aynı ekranda iki kişi ya da izleyici: altın, puan ve istatistik yok
         setResult({
           outcome: d.result === 'draw' ? 'draw' : 'win',
           winner: d.result,
@@ -568,7 +807,46 @@ export default function App() {
       else if (d.reason !== 'resign' && d.ply >= 10) gold = LOSS_REWARD;
       if (assisted && outcome !== 'loss') gold = Math.round(gold * ASSIST_PENALTY);
       const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
-      const delta = eloDelta(p.rating, b.elo, score, p.games);
+      // Büyücü Düellosu satranç puanını etkilemez
+      const custom = Boolean(customRef.current);
+      if (custom) gold = 0;
+      // Katedral Mührü: zafer seferi ilerletir, yenilgi ya da beraberlik bitirir
+      const seal = sealMatchRef.current;
+      let sealNote: string | undefined;
+      let sealDone = false;
+      if (seal) {
+        sealMatchRef.current = null;
+        if (outcome === 'win') {
+          gold = sealGold(seal, seal.round);
+          const next: SealRun = { ...seal, round: seal.round + 1, gold: seal.gold + gold, offer: null };
+          if (next.round >= SEAL_ROUNDS) {
+            sealDone = true;
+            gold += SEAL_FINAL_BONUS;
+            saveRun(null);
+            setSealRun(null);
+            sealNote = `Mühür kırıldı! ${SEAL_ROUNDS} maçın hepsini kazandın. Sefer bonusu: ${SEAL_FINAL_BONUS} altın.`;
+          } else {
+            next.offer = offerRunes(next);
+            saveRun(next);
+            setSealRun(next);
+            sealNote = `${seal.round + 1}. maç kazanıldı. Sıradaki maçtan önce yeni bir rün seç.`;
+          }
+        } else {
+          saveRun(null);
+          setSealRun(null);
+          sealNote = `Sefer ${seal.round + 1}. maçta sona erdi. ${seal.round} zafer, toplam ${seal.gold} altın.`;
+        }
+        const wins = seal.round + (outcome === 'win' ? 1 : 0);
+        updateProfile((prev) => ({
+          ...prev,
+          seal: {
+            best: Math.max(prev.seal?.best || 0, wins),
+            runs: (prev.seal?.runs || 0) + (outcome !== 'win' || sealDone ? 1 : 0),
+            done: (prev.seal?.done || 0) + (sealDone ? 1 : 0)
+          }
+        }));
+      }
+      const delta = modeOnRef.current !== 'classic' || custom ? 0 : eloDelta(p.rating, b.elo, score, p.games);
       const newRating = Math.max(100, p.rating + delta);
       // Hikâye ilerlemesi
       const sc = storyRef.current;
@@ -614,7 +892,12 @@ export default function App() {
           ply: d.ply,
           clock: Boolean(clockOnRef.current),
           lostQueen: lostQueenRef.current
-        }).filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
+        })
+          .concat(modeOnRef.current === 'duel' && outcome === 'win' ? ['duel-win'] : [])
+          .concat(['chess960', 'koth', 'atomic', 'fog'].includes(modeOnRef.current) && outcome === 'win' && b.id !== 'hotseat' ? ['variant-win'] : [])
+          .filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
+          .filter(() => !custom)
+          .concat(sealDone ? ['seal-run'] : [])
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
       updateProfile((prev) => grant({
@@ -645,7 +928,7 @@ export default function App() {
         winner: d.result,
         reason: d.reason,
         gold: gold + storyBonus + achGold,
-        storyNote,
+        storyNote: sealNote || storyNote,
         ratingDelta: newRating - p.rating,
         newRating,
         firstWin: firstWin && !online,
@@ -669,7 +952,7 @@ export default function App() {
     window.addEventListener('cm:gameover', onGameOver);
     const onPromo = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (screenRef.current !== 'game') return;
+      if (screenRef.current !== 'game' && screenRef.current !== 'puzzle') return;
       setPromo({ color: d.color === 'b' ? 'b' : 'w' });
       play('click');
     };
@@ -710,6 +993,37 @@ export default function App() {
       const now = performance.now();
       const dt = now - last;
       last = now;
+      const sess = onlineRef.current;
+      if (sess && sess.clock && onlineModRef.current) {
+        // Online: süreler sunucu zamanlı hamle kayıtlarından hesaplanır, iki oyuncuda da aynı çıkar.
+        // Her iki tarafın ilk hamlesi süreden yemez; artış 3. yarım hamleden itibaren eklenir.
+        const ts = sess.ts;
+        const base = sess.clock.base * 60000;
+        const inc = sess.clock.inc * 1000;
+        const left = { w: base, b: base };
+        let n = 0;
+        while (n < ts.length && typeof ts[n] === 'number') n++;
+        for (let i = 2; i < n; i++) {
+          const side = i % 2 === 0 ? 'w' : 'b';
+          left[side] -= ts[i] - ts[i - 1];
+          left[side] += inc;
+        }
+        const st = api().getGameState?.();
+        if (!st || !st.gameActive || st.gameOver) return;
+        const toMove: 'w' | 'b' = n % 2 === 0 ? 'w' : 'b';
+        if (n >= 2) left[toMove] -= onlineModRef.current.serverNow() - ts[n - 1];
+        clockRef.current = { w: Math.max(0, left.w), b: Math.max(0, left.b) };
+        setClockView({ ...clockRef.current });
+        // Süre bitti: süresi biten kendi saatini hemen, rakip ise 1,5 sn gecikme payıyla bildirir
+        const grace = toMove === sess.color ? 0 : 1500;
+        if (n >= 2 && left[toMove] <= -grace && st.currentTurn === toMove) {
+          window.clearInterval(id);
+          const opp = toMove === 'w' ? 'b' : 'w';
+          const oppCanMate = st.cells.some((row) => row.some((p) => p && p.color === opp && p.type !== 'king'));
+          api().endGameRemote?.({ result: oppCanMate ? opp : 'draw', reason: 'timeout' });
+        }
+        return;
+      }
       const st = api().getGameState?.();
       if (!st || !st.gameActive || st.gameOver || st.ply < 2 || st.animating) return;
       const side = st.currentTurn;
@@ -732,8 +1046,74 @@ export default function App() {
     if (engineReady) api().setCoordinates?.(profile.settings.coords !== false);
   }, [engineReady, profile.settings.coords]);
 
+  // Parlak hamle (!!) canlı tespiti: oyuncunun hamlesi bir taş fedasıysa, önce ve sonra pozisyonu değerlendir
+  const brilliantSeqRef = useRef(0);
+  useEffect(() => {
+    if (screen !== 'game' || modeOn !== 'classic' || isOnline || moves.length === 0 || customRef.current) return;
+    const h = api().getHistory?.();
+    if (!h || !h.positions.length) return;
+    const last = h.positions[h.positions.length - 1];
+    const mv = last.move as unknown as { fromR: number; fromC: number; toR: number; toC: number; color: 'w' | 'b' };
+    const mine = botRef.current.id === 'hotseat' || mv.color === playerColorRef.current;
+    if (!mine) return;
+    const seq = ++brilliantSeqRef.current;
+    let cancelled = false;
+    (async () => {
+      const { legalMoveList } = await import('./game/chessAI.js');
+      const legalAfter = (cells: unknown, turn: 'w' | 'b') => legalMoveList(cells, turn, null);
+      if (!isSacrifice(last, mv, legalAfter)) return;
+      const runner = createRunner();
+      try {
+        const before = await runner.run({ cells: last.cells, turn: last.turn, ep: last.ep }, 500);
+        const after = await runner.run(h.final, 500);
+        if (cancelled || seq !== brilliantSeqRef.current || !before || !after) return;
+        const sgn = mv.color === 'w' ? 1 : -1;
+        const b = clampEval(before.score);
+        const a = clampEval(after.score);
+        const loss = Math.max(0, sgn * (b - a));
+        if (!isBrilliant(loss, true, winPercent(sgn * b), winPercent(sgn * a))) return;
+        api().runeBurst?.(mv.toR, mv.toC);
+        play('promote');
+        showToast('!! Parlak hamle: cesur bir feda!');
+        const earned = newOnes(profileRef.current, ['brilliant']);
+        if (earned.length) updateProfile((prev) => grant(prev, earned));
+      } finally {
+        runner.dispose();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [moves.length, screen, modeOn, isOnline]);
+
+  // Açılış adı: her hamleden sonra pozisyonu açılış kitabında ara (Chess960 ve diğer varyantlarda yok)
+  useEffect(() => {
+    if (screen !== 'game' || (modeOn !== 'classic' && modeOn !== 'duel')) {
+      setOpening(null);
+      return;
+    }
+    if (moves.length === 0) {
+      setOpening(null);
+      return;
+    }
+    if (moves.length > 40) return;
+    let alive = true;
+    loadOpenings().then(() => {
+      if (!alive) return;
+      const g = api().getGameState?.();
+      if (!g || !g.cells) return;
+      const found = openingAt(g.cells, g.currentTurn === 'b' ? 'b' : 'w');
+      // İngilizce arayüzde Lichess'in özgün (İngilizce) açılış adı gösterilir
+      if (found) setOpening(getLanguage() === 'en' ? { ...found, name: found.original } : found);
+      else if (moves.length <= 1) setOpening(null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [moves.length, screen, modeOn]);
+
   // Canlı değerlendirme çubuğu: her hamleden sonra konumu arka planda değerlendirir
-  const evalBarOn = Boolean(profile.settings.evalBar) && screen === 'game' && !isOnline;
+  const evalBarOn = Boolean(profile.settings.evalBar) && screen === 'game' && !isOnline && !specialMode;
   useEffect(() => {
     if (!evalBarOn) return;
     const seq = ++evalSeqRef.current;
@@ -769,6 +1149,122 @@ export default function App() {
       alive = false;
     };
   }, []);
+
+  // Online: ping ve bağlantı durumu (oyuncular için; izleyici yalnızca bağlantı durumunu görür)
+  const onlineActive = screen === 'game' && isOnline && !result;
+  useEffect(() => {
+    if (!onlineActive) return;
+    const mod = onlineModRef.current;
+    const sess = onlineRef.current;
+    if (!mod || !sess) return;
+    let alive = true;
+    const unsubConn = mod.watchConnected((on) => alive && setNetDown(!on));
+    const measure = () => {
+      if (sess.spectator || onlineRef.current !== sess) return;
+      mod.measurePing(sess.code, sess.uid).then(
+        (ms) => alive && setPing(ms),
+        () => alive && setPing(null)
+      );
+    };
+    measure();
+    const id = window.setInterval(measure, 8000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+      unsubConn();
+      setNetDown(false);
+    };
+  }, [onlineActive]);
+
+  // Arkadaşlar: hesapla giriş yapılmışsa çevrimiçi durumu yayınlanır, arkadaşlar ve davetler dinlenir
+  const accountUid = account?.uid || null;
+  const accountName = account?.username || '';
+  useEffect(() => {
+    if (!accountUid) {
+      setFriends([]);
+      setInvites([]);
+      return;
+    }
+    let alive = true;
+    const unsubs: (() => void)[] = [];
+    const statusUnsubs = new Map<string, () => void>();
+    const online = new Map<string, boolean>();
+    let list: { uid: string; name: string }[] = [];
+    const publish = () => alive && setFriends(list.map((f) => ({ ...f, on: Boolean(online.get(f.uid)) })));
+    loadOnline()
+      .then(async (mod) => {
+        if (!alive) return;
+        unsubs.push(await mod.goOnline(accountName));
+        unsubs.push(
+          mod.watchFriends(accountUid, (l) => {
+            list = l;
+            for (const [k, u] of statusUnsubs) {
+              if (!l.some((f) => f.uid === k)) {
+                u();
+                statusUnsubs.delete(k);
+                online.delete(k);
+              }
+            }
+            for (const f of l) {
+              if (statusUnsubs.has(f.uid)) continue;
+              statusUnsubs.set(
+                f.uid,
+                mod.watchStatus(f.uid, (st) => {
+                  online.set(f.uid, Boolean(st && st.on));
+                  publish();
+                })
+              );
+            }
+            publish();
+          })
+        );
+        unsubs.push(
+          mod.watchInvites(accountUid, (l) => {
+            // 10 dakikadan eski davetler gösterilmez
+            const now = mod.serverNow();
+            alive && setInvites(l.filter((i) => typeof i.ts === 'number' && now - i.ts < 10 * 60000));
+          })
+        );
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unsubs.forEach((u) => u());
+      statusUnsubs.forEach((u) => u());
+    };
+  }, [accountUid]);
+
+  // Davet bağlantısı (cathedralmate://join/KOD): uygulama açılışında adres çubuğunda ya da sonradan olay olarak gelir
+  const pendingJoinRef = useRef<string | null>(null);
+  useEffect(() => {
+    const take = (raw: string) => {
+      const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length === 5) {
+        pendingJoinRef.current = code;
+        setDeepTick((t) => t + 1);
+      }
+    };
+    const m = /join=([A-Za-z0-9]{5})/.exec(window.location.hash || '');
+    if (m) take(m[1]);
+    const onLink = (e: Event) => take(String((e as CustomEvent).detail || ''));
+    window.addEventListener('cm:deeplink', onLink);
+    return () => window.removeEventListener('cm:deeplink', onLink);
+  }, []);
+  const [deepTick, setDeepTick] = useState(0);
+  useEffect(() => {
+    const code = pendingJoinRef.current;
+    if (!code || screen === 'auth' || screen === 'loading') return;
+    if (screen === 'game' && onlineRef.current && !result) {
+      showToast(`Davet geldi (${code}). Önce mevcut maçını bitir.`);
+      pendingJoinRef.current = null;
+      return;
+    }
+    pendingJoinRef.current = null;
+    setScreen('multiplayer');
+    setMpView('home');
+    setJoinInput(code);
+    joinOnlineRoom(code);
+  }, [deepTick, screen]);
 
   // Online: rakip bağlantısı koparsa 60 sn sonra maç bizim olur
   useEffect(() => {
@@ -806,13 +1302,19 @@ export default function App() {
         u();
       } catch (e) {}
     });
-    if (onlineModRef.current && sess.code) onlineModRef.current.leaveRoom(sess.code, sess.uid);
+    if (onlineModRef.current && sess.code) {
+      if (sess.spectator) onlineModRef.current.leaveSpectate(sess.code, sess.uid);
+      else onlineModRef.current.leaveRoom(sess.code, sess.uid);
+    }
+    setChatBubbles([]);
+    setTakebackReq(null);
+    setPing(null);
   };
 
   const goMenu = () => {
     play('click');
-    if (onlineRef.current && screenRef.current === 'game' && !result) {
-      // maçtan çıkmak teslim olmak sayılır
+    if ((onlineRef.current || sealMatchRef.current) && screenRef.current === 'game' && !result) {
+      // online maçtan ya da Katedral Mührü maçından çıkmak teslim olmak sayılır
       api().resign?.();
     }
     cleanupOnline();
@@ -827,6 +1329,7 @@ export default function App() {
     setClockOn(null);
     setStoryCtx(null);
     storyRef.current = null;
+    setPz(null);
     setEvalNow(null);
     evalSeqRef.current++;
     analysisSeqRef.current++;
@@ -864,13 +1367,28 @@ export default function App() {
     b: Bot = bot,
     choice: 'w' | 'b' | 'random' = colorChoice,
     online = false,
-    story: { realm: number; idx: number } | null = null
+    story: { realm: number; idx: number } | null = null,
+    custom: ImportedPosition | null = null
   ) => {
     if (!online) cleanupOnline();
+    customRef.current = online || story ? null : custom;
+    sealMatchRef.current = online || story ? null : sealPendingRef.current;
+    sealPendingRef.current = null;
+    setSealOn(Boolean(sealMatchRef.current));
+    setSealHintsLeft(sealMatchRef.current ? sealHints(sealMatchRef.current) : 0);
     const hotseat = b.id === 'hotseat';
     const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
-    const cfg = online ? null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
+    const cfg = online ? onlineRef.current?.clock || null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
     const clk = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+    setDrawOffer(null);
+    lastOfferPlyRef.current = -10;
+    setTakebackReq(null);
+    lastTakebackPlyRef.current = -10;
+    setChatOpen(false);
+    setChatBubbles([]);
+    setPing(null);
+    setSpecCount(0);
+    setRematch({ me: false, opp: false });
     clockRef.current = clk ? { w: clk.base * 60000, b: clk.base * 60000 } : { w: 0, b: 0 };
     setClockView({ ...clockRef.current });
     setClockOn(clk);
@@ -879,7 +1397,12 @@ export default function App() {
     analysisSeqRef.current++;
     gameIdRef.current++;
     // Canlı değerlendirme çubuğu açıkken bot maçları "yardımlı" sayılır
-    assistRef.current = !online && !hotseat && Boolean(profileRef.current.settings.evalBar);
+    assistRef.current = !online && !hotseat && Boolean(profileRef.current.settings.evalBar) && (Boolean(story) || modeChoiceRef.current === 'classic');
+    const mode: GameMode = online ? (onlineRef.current?.mode === 'duel' ? 'duel' : 'classic') : story || custom ? 'classic' : modeChoiceRef.current;
+    const duelGame = mode === 'duel';
+    modeOnRef.current = mode;
+    setModeOn(mode);
+    setDuel(null);
     setStoryCtx(story);
     storyRef.current = story;
     setEvalNow(null);
@@ -901,12 +1424,345 @@ export default function App() {
     screenRef.current = 'game';
     botRef.current = b;
     playerColorRef.current = color;
-    api().startGame?.({ color, level: b.level, cinematic: profileRef.current.settings.animSpeed === 'cinematic', online, hotseat });
+    const variant = mode === 'duel' || mode === 'classic' ? 'standard' : mode;
+    const cinematic = profileRef.current.settings.animSpeed === 'cinematic';
+    startFenRef.current = null;
+    if (customRef.current) {
+      const cp = customRef.current;
+      api().startPosition?.({ color, level: b.level, cinematic, hotseat, cells: cp.cells, turn: cp.turn, ep: cp.ep, halfmove: cp.halfmove, style: b.style || null });
+      startFenRef.current = toFEN(cp.cells, cp.turn, cp.ep, undefined, cp.halfmove, cp.fullmove);
+    } else {
+      api().startGame?.({
+        color,
+        level: b.level,
+        cinematic,
+        online,
+        hotseat,
+        duel: duelGame,
+        variant,
+        style: b.style || null,
+        spectator: Boolean(online && onlineRef.current?.spectator)
+      });
+      if (variant === 'chess960') {
+        const g = api().getGameState?.();
+        const vs = api().getVariantState?.();
+        if (g && vs) startFenRef.current = toFEN(g.cells, 'w', null, { variant: 'chess960', castle: vs.castle || undefined }, 0, 1);
+      }
+    }
+    play('start');
+    if (sealMatchRef.current) {
+      const sr = sealMatchRef.current;
+      showToast(`Katedral Mührü: ${sr.round + 1}. maç / ${SEAL_ROUNDS}${sr.runes.length ? ` • ${sr.runes.length} rün` : ''}`);
+    } else if (customRef.current) showToast(customRef.current.source === 'pgn' ? `PGN yüklendi: ${customRef.current.plies} yarım hamleden sonra devam` : 'FEN pozisyonu yüklendi');
+    if (mode !== 'classic' && mode !== 'duel') {
+      const vs = api().getVariantState?.();
+      const label = GAME_MODES.find((m) => m.id === mode)?.label || '';
+      showToast(mode === 'chess960' && vs && typeof vs.variant960 === 'number' ? `${label}: dizilim #${vs.variant960}` : `Mod: ${label}`);
+    }
+  };
+
+  // Büyücü Düellosu olayları
+  useEffect(() => {
+    const onDuel = (e: Event) => setDuel((e as CustomEvent).detail as DuelState);
+    const onSpell = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (screenRef.current !== 'game') return;
+      play(d.spell === 'freeze' ? 'freeze' : d.spell === 'shield' ? 'shield' : 'revive');
+      const mine = botRef.current.id === 'hotseat' || d.color === playerColorRef.current;
+      const who = botRef.current.id === 'hotseat' ? (d.color === 'w' ? 'Beyaz' : 'Siyah') : mine ? 'Sen' : botRef.current.name;
+      const where = SQ(d.r, d.c);
+      const suffix = who === 'Sen' ? 'n' : '';
+      const what =
+        d.spell === 'freeze'
+          ? `${where} karesindeki taşı dondurdu${suffix}`
+          : d.spell === 'shield'
+          ? `${where} karesindeki taşa kalkan verdi${suffix}`
+          : `${where} karesine bir piyon diriltti${suffix}`;
+      showToast(`${d.name}: ${who} ${what}`);
+    };
+    const onBroken = () => {
+      if (screenRef.current !== 'game') return;
+      showToast('Büyü bozuldu: hiç hamle bırakmadığı için etkisini yitirdi');
+    };
+    const onBoom = () => {
+      if (screenRef.current === 'game') play('boom');
+    };
+    window.addEventListener('cm:explosion', onBoom);
+    const onPremove = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      if (screenRef.current !== 'game') return;
+      if (d.failed) showToast('Sıraya aldığın hamle artık oynanamıyor, iptal edildi');
+      else if (d.set) play('click');
+    };
+    window.addEventListener('cm:premove', onPremove);
+    window.addEventListener('cm:duel', onDuel);
+    window.addEventListener('cm:spell', onSpell);
+    window.addEventListener('cm:spell-broken', onBroken);
+    return () => {
+      window.removeEventListener('cm:explosion', onBoom);
+      window.removeEventListener('cm:premove', onPremove);
+      window.removeEventListener('cm:duel', onDuel);
+      window.removeEventListener('cm:spell', onSpell);
+      window.removeEventListener('cm:spell-broken', onBroken);
+    };
+  }, [showToast]);
+
+  const pickSpell = (id: SpellId) => {
+    const ok = api().duelSelectSpell?.(id);
+    play(ok ? 'click' : 'error');
+  };
+
+  // Büyü kısayolları: 1, 2, 3; Esc hedef seçimini iptal eder
+  useEffect(() => {
+    if (screen !== 'game' || !duelOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      const sp = SPELLS.find((x) => x.key === e.key);
+      if (sp) pickSpell(sp.id);
+      else if (e.key === 'Escape' && duel?.targeting) api().duelSelectSpell?.(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // ---------------------------------------------------------------------------
+  // Bulmacalar
+  // ---------------------------------------------------------------------------
+  const runPuzzle = (ctx: Omit<PuzzleCtx, 'mistakes' | 'hint' | 'revealed' | 'status' | 'idx' | 'reward' | 'note'>) => {
+    cleanupOnline();
+    const f = parseFen(ctx.puzzle.fen);
+    setResult(null);
+    setShowResult(false);
+    setCheck(null);
+    setPromo(null);
+    setClockOn(null);
+    setStoryCtx(null);
+    storyRef.current = null;
+    gameIdRef.current++;
+    applyEquipped(profileRef.current);
+    setPz({ ...ctx, mistakes: 0, hint: 0, revealed: false, status: 'play', idx: 0 });
+    setScreen('puzzle');
+    screenRef.current = 'puzzle';
+    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves });
+    if (!ok) setPz((p) => (p ? { ...p, status: 'error' } : p));
     play('start');
   };
 
+  const openDaily = () => {
+    const key = dayKey();
+    const { puzzle, weekday } = dailyPuzzle(key);
+    const done = profileRef.current.puzzles?.days?.[key];
+    runPuzzle({ puzzle, kind: 'daily', day: key, weekday, replay: Boolean(done) });
+  };
+
+  const startPractice = () => {
+    const p = profileRef.current;
+    const key = dayKey();
+    const pick = practicePuzzle(p.rating, p.puzzles?.recent || [], dailyPuzzle(key).puzzle.id);
+    runPuzzle({ puzzle: pick, kind: 'practice', day: key, weekday: 0, replay: false });
+  };
+
+  // ---- Taktik Zindanı ----
+  type RushState = { score: number; lives: number; endAt: number; rating: number; seen: string[]; over: boolean; reward?: number; best?: boolean };
+  const [rush, setRush] = useState<RushState | null>(null);
+  const rushRef = useRef<RushState | null>(null);
+  rushRef.current = rush;
+  const [rushNow, setRushNow] = useState(Date.now());
+  const rushNextRef = useRef<number | null>(null);
+  const nextRushPuzzle = (st: RushState) => {
+    const pick = rushPuzzle(st.rating, st.seen);
+    const upd = { ...st, seen: [...st.seen, pick.id] };
+    setRush(upd);
+    rushRef.current = upd;
+    runPuzzle({ puzzle: pick, kind: 'rush', day: dayKey(), weekday: 0, replay: false });
+  };
+  const startRush = () => {
+    if (rushNextRef.current) window.clearTimeout(rushNextRef.current);
+    play('click');
+    nextRushPuzzle({ score: 0, lives: RUSH_LIVES, endAt: Date.now() + RUSH_SECONDS * 1000, rating: RUSH_START_RATING, seen: [], over: false });
+  };
+  const endRush = (st: RushState) => {
+    if (st.over) return;
+    if (rushNextRef.current) window.clearTimeout(rushNextRef.current);
+    const p = profileRef.current;
+    const stats = p.puzzles;
+    const best = st.score > (stats.rushBest || 0);
+    const next = { ...stats, rushBest: Math.max(stats.rushBest || 0, st.score), rushRuns: (stats.rushRuns || 0) + 1, solved: stats.solved + st.score };
+    const gold = st.score * RUSH_GOLD_PER;
+    const earned = newOnes(p, [...(st.score >= 10 ? ['rush-10'] : []), ...puzzleAchievements({ ...p, puzzles: next })]);
+    updateProfile((prev) => grant({ ...prev, gold: prev.gold + gold, puzzles: next }, earned));
+    const achGold = earned.reduce((n, a) => n + a.reward, 0);
+    if (earned.length) showToast(`Başarım açıldı: ${earned.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${achGold} altın)`);
+    const fin = { ...st, over: true, reward: gold + achGold, best };
+    setRush(fin);
+    rushRef.current = fin;
+    play(st.score > 0 ? 'win' : 'lose');
+  };
+  // süre sayacı
+  useEffect(() => {
+    if (!rush || rush.over || screen !== 'puzzle') return;
+    const t = window.setInterval(() => {
+      setRushNow(Date.now());
+      const cur = rushRef.current;
+      if (cur && !cur.over && Date.now() >= cur.endAt) endRush(cur);
+    }, 250);
+    return () => window.clearInterval(t);
+  });
+  const rushSolved = () => {
+    const st = rushRef.current;
+    if (!st || st.over) return;
+    const upd = { ...st, score: st.score + 1, rating: st.rating + RUSH_STEP };
+    setRush(upd);
+    rushRef.current = upd;
+    play('coin');
+    rushNextRef.current = window.setTimeout(() => {
+      const cur = rushRef.current;
+      if (cur && !cur.over && screenRef.current === 'puzzle') nextRushPuzzle(cur);
+    }, 650);
+  };
+  const rushWrong = () => {
+    const st = rushRef.current;
+    if (!st || st.over) return;
+    const upd = { ...st, lives: st.lives - 1, rating: Math.max(500, st.rating - 40) };
+    setRush(upd);
+    rushRef.current = upd;
+    if (upd.lives <= 0) {
+      endRush(upd);
+      return;
+    }
+    rushNextRef.current = window.setTimeout(() => {
+      const cur = rushRef.current;
+      if (cur && !cur.over && screenRef.current === 'puzzle') nextRushPuzzle(cur);
+    }, 800);
+  };
+
+  const onPuzzleHint = () => {
+    const cur = pzRef.current;
+    if (!cur || cur.status === 'solved' || cur.status === 'revealed') return;
+    // ilk ipucu taşı, ikincisi hedef kareyi de gösterir
+    const u = api().puzzleHint?.(cur.hint >= 1);
+    if (!u) return play('error');
+    play('click');
+    setPz({ ...cur, hint: cur.hint + 1 });
+    showToast(cur.hint >= 1 ? 'İpucu: taş ve hedef kare işaretlendi' : 'İpucu: oynaman gereken taş işaretlendi. Tekrar basarsan hedef kare de görünür.');
+  };
+
+  const finishPuzzle = (cur: PuzzleCtx, revealed: boolean) => {
+    const p = profileRef.current;
+    const stats = p.puzzles || { streak: 0, best: 0, lastDaily: '', solved: 0, days: {}, recent: [] };
+    const clean = !revealed && cur.mistakes === 0 && cur.hint === 0;
+    let gold = 0;
+    let note = '';
+    let next = { ...stats, days: { ...stats.days }, recent: [...stats.recent] };
+    if (cur.kind === 'daily' && !cur.replay) {
+      if (revealed) {
+        next.days[cur.day] = 'revealed';
+        note = '';
+      } else {
+        const gap = next.lastDaily ? dayDiff(next.lastDaily, cur.day) : 99;
+        const streak = gap === 0 ? next.streak : gap === 1 ? next.streak + 1 : 1;
+        next = {
+          ...next,
+          streak,
+          best: Math.max(next.best, streak),
+          lastDaily: cur.day,
+          solved: next.solved + 1
+        };
+        next.days[cur.day] = clean ? 'clean' : 'solved';
+        gold = (clean ? DAILY_REWARD : Math.round(DAILY_REWARD / 2)) + Math.min(streak, 10) * DAILY_STREAK_BONUS;
+        note = clean
+          ? `Kusursuz çözüm! Serin ${streak} gün oldu.`
+          : `Çözdün! Serin ${streak} gün oldu. Hatasız çözersen ödül iki katı.`;
+      }
+    } else if (!revealed) {
+      if (cur.kind === 'practice') {
+        next.solved += 1;
+        next.recent = [...next.recent, cur.puzzle.id].slice(-40);
+        gold = clean ? PRACTICE_REWARD : 0;
+      }
+      note = cur.replay ? 'Çözdün! Bugünün ödülünü zaten almıştın.' : clean ? 'Kusursuz çözüm!' : 'Çözdün!';
+    }
+    const earned = newOnes(p, puzzleAchievements({ ...p, puzzles: next }));
+    updateProfile((prev) => grant({ ...prev, gold: prev.gold + gold, puzzles: next }, earned));
+    const achGold = earned.reduce((n, a) => n + a.reward, 0);
+    if (earned.length) showToast(`Başarım açıldı: ${earned.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${achGold} altın)`);
+    setPz({ ...cur, status: revealed ? 'revealed' : 'solved', revealed, reward: gold + achGold, note });
+    if (!revealed) {
+      play('win');
+      if (gold > 0) window.setTimeout(() => play('coin'), 700);
+    }
+  };
+
+  const onPuzzleReveal = () => {
+    const cur = pzRef.current;
+    if (!cur || cur.status === 'solved' || cur.status === 'revealed') return;
+    play('click');
+    if (api().puzzleReveal?.()) {
+      const upd = { ...cur, revealed: true };
+      setPz(upd);
+      finishPuzzle(upd, true);
+    }
+  };
+
+  // Bulmaca olayları
+  useEffect(() => {
+    const onProgress = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      const cur = pzRef.current;
+      if (screenRef.current !== 'puzzle' || !cur) return;
+      if (cur.revealed) {
+        setPz({ ...cur, idx: d.idx });
+        return;
+      }
+      if (d.solved) {
+        if (cur.kind === 'rush') {
+          setPz({ ...cur, idx: d.idx, status: 'solved', note: 'Doğru!' });
+          rushSolved();
+          return;
+        }
+        finishPuzzle({ ...cur, idx: d.idx }, false);
+        return;
+      }
+      // oyuncunun doğru hamlesinden sonra (sıra rakipte) "Doğru!" yazar
+      setPz({ ...cur, idx: d.idx, status: d.idx % 2 === 0 ? 'correct' : 'play' });
+    };
+    const onWrong = () => {
+      const cur = pzRef.current;
+      if (screenRef.current !== 'puzzle' || !cur) return;
+      play('error');
+      setPz({ ...cur, mistakes: cur.mistakes + 1, status: 'wrong' });
+      if (cur.kind === 'rush') rushWrong();
+    };
+    const onPzError = () => {
+      const cur = pzRef.current;
+      if (cur) setPz({ ...cur, status: 'error' });
+    };
+    const onMoveSound = (e: Event) => {
+      if (screenRef.current !== 'puzzle') return;
+      const d = (e as CustomEvent).detail;
+      const pan = panFor(d.to.c, playerColorRef.current);
+      if (d.san.includes('+') || d.san.includes('#')) play('check', pan);
+      else if (d.promotion) play('promote', pan);
+      else if (d.capture) play('capture', pan);
+      else if (d.castle) play('castle', pan);
+      else play('move', pan);
+    };
+    window.addEventListener('cm:puzzle-progress', onProgress);
+    window.addEventListener('cm:puzzle-wrong', onWrong);
+    window.addEventListener('cm:puzzle-error', onPzError);
+    window.addEventListener('cm:move', onMoveSound);
+    return () => {
+      window.removeEventListener('cm:puzzle-progress', onProgress);
+      window.removeEventListener('cm:puzzle-wrong', onWrong);
+      window.removeEventListener('cm:puzzle-error', onPzError);
+      window.removeEventListener('cm:move', onMoveSound);
+    };
+  });
+
   const onHint = () => {
     if (result) return;
+    if (sealOn) setSealHintsLeft((n) => Math.max(0, n - 1));
     assistRef.current = true;
     play('click');
     showToast('İpucu: önerilen taş ve hedef kare tahtada işaretlendi');
@@ -958,15 +1814,48 @@ export default function App() {
   };
 
   const onCopyPgn = async () => {
-    const wName = isHotseat ? 'Beyaz oyuncu' : playerColor === 'w' ? profile.name : bot.name;
-    const bName = isHotseat ? 'Siyah oyuncu' : playerColor === 'b' ? profile.name : bot.name;
+    const sn = onlineRef.current?.spectator ? onlineRef.current.names : undefined;
+    const wName = sn ? sn.w : isHotseat ? 'Beyaz oyuncu' : playerColor === 'w' ? profile.name : bot.name;
+    const bName = sn ? sn.b : isHotseat ? 'Siyah oyuncu' : playerColor === 'b' ? profile.name : bot.name;
     const pgn = buildPgn(
       moves.map((m) => m.san),
-      { white: wName, black: bName, winner: result ? result.winner : null, event: storyCtx ? 'Hikâye Modu' : isOnline ? 'Online maç' : 'Bot maçı' }
+      {
+        white: wName,
+        black: bName,
+        winner: result ? result.winner : null,
+        event: storyCtx ? 'Hikâye Modu' : isOnline ? 'Online maç' : 'Bot maçı',
+        fen: startFenRef.current,
+        variant: modeOn === 'chess960' ? 'Chess960' : null
+      }
     );
     (window as unknown as { __lastPgn?: string }).__lastPgn = pgn;
     const ok = await copyText(pgn);
     showToast(ok ? 'PGN panoya kopyalandı. Lichess veya chess.com analizine yapıştırabilirsin.' : 'PGN kopyalanamadı');
+  };
+
+  const onCopyFen = async () => {
+    const g = api().getGameState?.();
+    if (!g) return;
+    const sf = startFenRef.current ? startFenRef.current.split(' ') : null;
+    const base = sf ? Math.max(1, parseInt(sf[5], 10) || 1) : 1;
+    const fullmove = base + Math.floor((moves.length + (sf && sf[1] === 'b' ? 1 : 0)) / 2);
+    const fen = toFEN(g.cells, g.currentTurn === 'b' ? 'b' : 'w', g.enPassantTarget || null, undefined, g.halfmove || 0, fullmove);
+    (window as unknown as { __lastFen?: string }).__lastFen = fen;
+    const ok = await copyText(fen);
+    showToast(ok ? 'FEN panoya kopyalandı' : 'FEN kopyalanamadı');
+  };
+
+  const startImported = () => {
+    const res = importPosition(importText);
+    if (typeof res === 'string') {
+      setImportError(res);
+      play('error');
+      return;
+    }
+    setImportError(null);
+    setImportOpen(false);
+    play('click');
+    startGame(bot, colorChoice, false, null, res);
   };
 
   const closeAnalysis = () => {
@@ -980,41 +1869,221 @@ export default function App() {
     return onlineModRef.current;
   };
 
-  const startOnlineGame = (mod: OnlineModule, code: string, uid: string, color: 'w' | 'b', oppName: string, oppRating: number) => {
+  type OnlineStartOpts = { host?: boolean; clock?: { base: number; inc: number } | null; mode?: 'standard' | 'duel'; spectator?: boolean; room?: Room };
+  const startOnlineGame = (mod: OnlineModule, code: string, uid: string, color: 'w' | 'b', oppName: string, oppRating: number, o: OnlineStartOpts = {}) => {
+    const host = Boolean(o.host);
+    const clock = o.clock || null;
+    // önceki oturumun (ör. rövanştan önceki odanın) dinleyicilerini kapat
+    const prevSess = onlineRef.current;
+    if (prevSess && prevSess.code !== code) {
+      prevSess.unsubs.forEach((u) => {
+        try {
+          u();
+        } catch (e) {}
+      });
+      if (prevSess.spectator) mod.leaveSpectate(prevSess.code, prevSess.uid);
+      else mod.leaveRoom(prevSess.code, prevSess.uid);
+    }
+    mod.watchServerOffset();
+    const spectator = Boolean(o.spectator);
+    const names = o.room ? { w: (o.room.hostColor === 'w' ? o.room.hostName : o.room.guestName) || 'Beyaz', b: (o.room.hostColor === 'b' ? o.room.hostName : o.room.guestName) || 'Siyah' } : undefined;
     const opp: Bot = {
       id: 'online',
       level: 0,
-      name: oppName || 'Rakip',
-      title: 'Online rakip',
+      name: spectator && names ? `${names.w} – ${names.b}` : oppName || 'Rakip',
+      title: spectator ? 'İzleyici' : 'Online rakip',
       elo: oppRating || 800,
-      avatar: '🌐',
+      avatar: spectator ? '👁' : '🌐',
       color: '#4ea8de',
       reward: ONLINE_WIN_REWARD,
       quote: '',
       description: ''
     };
-    const sess: OnlineSession = { code, uid, color, unsubs: [] };
+    const sess: OnlineSession = {
+      code,
+      uid,
+      color,
+      unsubs: [],
+      host,
+      clock: clock && clock.base > 0 ? clock : null,
+      ts: [],
+      mode: o.mode === 'duel' ? 'duel' : 'standard',
+      spectator,
+      names,
+      joinedAt: mod.serverNow()
+    };
     onlineRef.current = sess;
     setMpError(null);
     startGame(opp, color, true);
+    if (spectator) showToast(o.room?.status === 'ended' ? `Maç tekrarı: ${opp.name}` : `İzleyici olarak bağlandın: ${opp.name}`);
+    // geri alma: silinen hamleler bir sonraki görev döngüsünde toplu geri alınır
+    let removedMin: number | null = null;
+    let lastMoveIdx = -1;
     sess.unsubs.push(
-      mod.watchMoves(code, (_i, mv) => {
+      mod.watchMoves(code, (i, mv) => {
+        if (typeof mv.ts === 'number') sess.ts[i] = mv.ts;
+        lastMoveIdx = Math.max(lastMoveIdx, i);
         if (mv.by === uid) return;
-        api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1], mv.p);
+        api().applyRemoteMove?.(mv.f[0], mv.f[1], mv.t[0], mv.t[1], mv.p, mv.sp || null);
       })
     );
     sess.unsubs.push(
+      mod.watchMovesRemoved(code, (i) => {
+        removedMin = removedMin === null ? i : Math.min(removedMin, i);
+        window.setTimeout(() => {
+          if (removedMin === null || onlineRef.current !== sess) return;
+          const target = removedMin;
+          removedMin = null;
+          sess.ts.length = Math.min(sess.ts.length, target);
+          lastMoveIdx = target - 1;
+          // henüz oynatılmamış (kuyrukta bekleyen) silinmiş hamleler atılır, oynatılmış olanlar geri alınır
+          api().trimRemoteQueue?.(target);
+          const ply = api().getGameState?.()?.ply ?? 0;
+          if (ply > target) api().undoPlies?.(ply - target);
+          setTakebackReq(null);
+          showToast('Hamle geri alındı');
+        }, 0);
+      })
+    );
+    sess.unsubs.push(
+      mod.watchChat(code, (msg, key) => {
+        if (onlineRef.current !== sess || typeof msg.ts !== 'number' || msg.ts < sess.joinedAt - 3000) return;
+        const text = mod.QUICK_CHAT[msg.m];
+        if (!text) return;
+        const mine = msg.by === uid;
+        const n = sess.names;
+        const who = mine ? 'Sen' : spectator && n && o.room ? (msg.by === o.room.hostUid ? (o.room.hostColor === 'w' ? n.w : n.b) : o.room.hostColor === 'w' ? n.b : n.w) : oppName || 'Rakip';
+        setChatBubbles((prev) => prev.concat({ id: key, who, text, mine }).slice(-3));
+        if (!mine) play('click');
+        window.setTimeout(() => setChatBubbles((prev) => prev.filter((b) => b.id !== key)), 6000);
+      })
+    );
+    // izleyici: biten maçta tüm hamleler oynanınca sonuç gösterilir
+    let specResultTimer = 0;
+    sess.unsubs.push(() => window.clearInterval(specResultTimer));
+    sess.unsubs.push(
       mod.watchRoom(code, (room) => {
         if (!room || onlineRef.current !== sess) return;
+        setSpecCount(Object.values(room.spectators || {}).filter(Boolean).length);
+        if (spectator) {
+          if (room.result && !specResultTimer) {
+            const total = Object.keys(room.moves || {}).length;
+            const res = room.result;
+            specResultTimer = window.setInterval(() => {
+              const g = api().getGameState?.();
+              if (!g || onlineRef.current !== sess) return window.clearInterval(specResultTimer);
+              if (g.gameOver || (g.ply >= total && !g.animating)) {
+                window.clearInterval(specResultTimer);
+                if (!g.gameOver) api().endGameRemote?.({ result: res.result, reason: res.reason });
+              }
+            }, 300);
+          }
+          return;
+        }
         if (room.result && room.result.by !== uid) {
           api().endGameRemote?.({ result: room.result.result, reason: room.result.reason });
         }
         const oppUid = room.hostUid === uid ? room.guestUid : room.hostUid;
+        // beraberlik teklifi
+        setDrawOffer(room.offer && !room.result ? { mine: room.offer.by === uid, ply: room.offer.ply } : null);
+        // geri alma isteği
+        setTakebackReq(room.takeback && !room.result ? { mine: room.takeback.by === uid, ply: room.takeback.ply } : null);
+        // rövanş
+        const rm = room.rematch || {};
+        setRematch({ me: Boolean(rm[uid]), opp: Boolean(oppUid && rm[oppUid]) });
+        if (room.result && oppUid && rm[uid] && rm[oppUid] && !sess.rematchBusy) {
+          if (sess.host && !room.next) {
+            sess.rematchBusy = true;
+            startRematchAsHost(mod, sess, room);
+          } else if (!sess.host && room.next) {
+            sess.rematchBusy = true;
+            const p = profileRef.current;
+            mod
+              .joinRoom(room.next, p.name, p.rating)
+              .then((j) => {
+                play('start');
+                startOnlineGame(mod, j.code, j.uid, j.color, j.room.hostName || 'Rakip', j.room.hostRating || 800, {
+                  clock: j.room.clock || null,
+                  mode: j.room.mode || 'standard'
+                });
+              })
+              .catch((e) => {
+                sess.rematchBusy = false;
+                setMpError(mod.friendlyError(e));
+              });
+          }
+        }
         const present = oppUid ? room.presence?.[oppUid] : undefined;
         if (present === false) setOppOffline((prev) => prev ?? Date.now());
         else setOppOffline(null);
       })
     );
+  };
+
+  // Rövanş: iki taraf da isteyince oda sahibi renkleri değişmiş yeni bir oda kurar, eski odaya kodunu yazar
+  const startRematchAsHost = async (
+    mod: OnlineModule,
+    sess: OnlineSession,
+    room: { hostColor: 'w' | 'b'; clock?: { base: number; inc: number }; mode?: 'standard' | 'duel' }
+  ) => {
+    try {
+      const p = profileRef.current;
+      const newColor: 'w' | 'b' = sess.color === 'w' ? 'b' : 'w';
+      const clock = room.clock || null;
+      const { code, uid, color } = await mod.createRoom(p.name, p.rating, newColor, clock, room.mode || 'standard');
+      await mod.setNextRoom(sess.code, code);
+      let started = false;
+      const unsub = mod.watchRoom(code, (r) => {
+        if (started || !r) return;
+        if (r.guestUid && r.status === 'playing') {
+          started = true;
+          unsub();
+          play('start');
+          startOnlineGame(mod, code, uid, color, r.guestName || 'Rakip', r.guestRating || 800, { host: true, clock, mode: room.mode || 'standard' });
+        }
+      });
+      sess.unsubs.push(unsub);
+    } catch (e) {
+      sess.rematchBusy = false;
+      setMpError(mod.friendlyError(e));
+    }
+  };
+
+  const onOfferDraw = () => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod || result) return;
+    const ply = moves.length;
+    if (drawOffer?.mine || ply - lastOfferPlyRef.current < 2) {
+      showToast('Yeni bir teklif için birkaç hamle beklemelisin');
+      return play('error');
+    }
+    lastOfferPlyRef.current = ply;
+    play('click');
+    mod.offerDraw(sess.code, sess.uid, ply).then(
+      () => showToast('Beraberlik teklif edildi'),
+      () => showToast('Teklif gönderilemedi')
+    );
+  };
+  const onAnswerDraw = (accept: boolean) => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod) return;
+    play('click');
+    mod.clearOffer(sess.code);
+    setDrawOffer(null);
+    if (accept) api().endGameRemote?.({ result: 'draw', reason: 'agreement' });
+  };
+  const onRematch = () => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod) return;
+    play('click');
+    setRematch((r) => ({ ...r, me: true }));
+    mod.requestRematch(sess.code, sess.uid).catch(() => {
+      setRematch((r) => ({ ...r, me: false }));
+      setMpError('Rövanş isteği gönderilemedi. Veritabanı kurallarının güncel olduğundan emin ol.');
+    });
   };
 
   const createOnlineRoom = async () => {
@@ -1023,10 +2092,17 @@ export default function App() {
     try {
       const mod = await loadOnline();
       const p = profileRef.current;
-      const { code, uid, color } = await mod.createRoom(p.name, p.rating, mpColor);
+      const cfg = CLOCKS.find((c) => c.id === mpClock);
+      const clock = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+      const mode = mpDuel ? 'duel' : 'standard';
+      const { code, uid, color } = await mod.createRoom(p.name, p.rating, mpColor, clock, mode);
       setMpCode(code);
       setMpView('waiting');
-      const sess: OnlineSession = { code, uid, color, unsubs: [] };
+      const sess: OnlineSession = { code, uid, color, unsubs: [], host: true, clock, ts: [], mode, joinedAt: 0 };
+      // arkadaşa davetle kurulduysa davet yazılır
+      const inv = pendingInviteRef.current;
+      pendingInviteRef.current = null;
+      if (inv) mod.sendInvite(uid, inv.to, p.name, code).catch(() => setMpError('Davet gönderilemedi.'));
       onlineRef.current = sess;
       let started = false;
       const unsub = mod.watchRoom(code, (room) => {
@@ -1036,11 +2112,12 @@ export default function App() {
           unsub();
           sess.unsubs = [];
           play('start');
-          startOnlineGame(mod, code, uid, color, room.guestName || 'Rakip', room.guestRating || 800);
+          startOnlineGame(mod, code, uid, color, room.guestName || 'Rakip', room.guestRating || 800, { host: true, clock, mode });
         }
       });
       sess.unsubs.push(unsub);
     } catch (e) {
+      console.warn('Online hata:', e);
       const mod = onlineModRef.current;
       setMpError(mod ? mod.friendlyError(e) : String(e));
     } finally {
@@ -1048,15 +2125,16 @@ export default function App() {
     }
   };
 
-  const joinOnlineRoom = async () => {
+  const joinOnlineRoom = async (codeArg?: string) => {
     setMpError(null);
     setMpBusy('Odaya bağlanılıyor…');
     try {
       const mod = await loadOnline();
       const p = profileRef.current;
-      const { code, uid, color, room } = await mod.joinRoom(joinInput, p.name, p.rating);
-      startOnlineGame(mod, code, uid, color, room.hostName || 'Rakip', room.hostRating || 800);
+      const { code, uid, color, room } = await mod.joinRoom(codeArg || joinInput, p.name, p.rating);
+      startOnlineGame(mod, code, uid, color, room.hostName || 'Rakip', room.hostRating || 800, { clock: room.clock || null, mode: room.mode || 'standard' });
     } catch (e) {
+      console.warn('Online hata:', e);
       const mod = onlineModRef.current;
       setMpError(mod ? mod.friendlyError(e) : String(e));
     } finally {
@@ -1067,7 +2145,232 @@ export default function App() {
   const cancelWaiting = () => {
     play('click');
     cleanupOnline();
+    if (matchRef.current) {
+      matchRef.current.cancel();
+      matchRef.current = null;
+    }
     setMpView('home');
+  };
+
+  // İzleyici / maç tekrarı: aynı kodla odayı yalnızca okuyarak açar
+  const spectateOnlineRoom = async (codeArg?: string) => {
+    setMpError(null);
+    setMpBusy('Maç açılıyor…');
+    try {
+      const mod = await loadOnline();
+      const { code, uid, room } = await mod.spectateRoom(codeArg || joinInput);
+      startOnlineGame(mod, code, uid, 'w', '', 0, { spectator: true, room, clock: room.clock || null, mode: room.mode || 'standard' });
+    } catch (e) {
+      const mod = onlineModRef.current;
+      setMpError(mod ? mod.friendlyError(e) : String(e));
+    } finally {
+      setMpBusy(null);
+    }
+  };
+
+  // Rastgele eşleşme (seçili süre ayarıyla, klasik)
+  const findRandomMatch = async () => {
+    setMpError(null);
+    setMpBusy('Sıraya giriliyor…');
+    try {
+      const mod = await loadOnline();
+      const p = profileRef.current;
+      const cfg = CLOCKS.find((c) => c.id === mpClock);
+      const clock = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
+      const duelMode: 'duel' | 'standard' = mpDuel ? 'duel' : 'standard';
+      setMpView('searching');
+      matchRef.current = await mod.findMatch(
+        p.name,
+        p.rating,
+        mpClock,
+        clock,
+        duelMode,
+        (m) => {
+          matchRef.current = null;
+          if (m.host) {
+            // ev sahibi: rakip odaya katılınca maç başlar
+            const sess: OnlineSession = { code: m.code, uid: m.uid, color: m.color, unsubs: [], host: true, clock, ts: [], mode: duelMode, joinedAt: 0 };
+            onlineRef.current = sess;
+            let started = false;
+            const unsub = mod.watchRoom(m.code, (room) => {
+              if (started || onlineRef.current !== sess || !room) return;
+              if (room.guestUid && room.status === 'playing') {
+                started = true;
+                unsub();
+                sess.unsubs = [];
+                play('start');
+                startOnlineGame(mod, m.code, m.uid, m.color, room.guestName || m.oppName, room.guestRating || m.oppRating, { host: true, clock, mode: duelMode });
+              }
+            });
+            sess.unsubs.push(unsub);
+          } else {
+            play('start');
+            startOnlineGame(mod, m.code, m.uid, m.color, m.oppName, m.oppRating, { clock: m.room?.clock || null, mode: m.room?.mode || 'standard' });
+          }
+        },
+        (e) => {
+          matchRef.current = null;
+          setMpView('home');
+          setMpError(mod.friendlyError(e));
+        }
+      );
+    } catch (e) {
+      setMpView('home');
+      const mod = onlineModRef.current;
+      setMpError(mod ? mod.friendlyError(e) : String(e));
+    } finally {
+      setMpBusy(null);
+    }
+  };
+
+  // Hazır mesaj gönder (2 saniyede bir)
+  const sendQuickChat = (m: number) => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod || sess.spectator) return;
+    const now = Date.now();
+    if (now - lastChatRef.current < 2000) {
+      showToast('Biraz bekle');
+      return play('error');
+    }
+    lastChatRef.current = now;
+    setChatOpen(false);
+    mod.sendChat(sess.code, sess.uid, m).catch(() => showToast('Mesaj gönderilemedi'));
+  };
+
+  // Geri alma isteği: rakip onaylarsa son hamlen (sıra sendeyse rakibinkiyle birlikte) geri alınır
+  const onRequestTakeback = () => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    if (!sess || !mod || result || sess.spectator) return;
+    // motorun hamle sayısı (animasyon bitmeden de güncel); hamle listesi animasyon sonunda güncellenir
+    const ply = api().getGameState?.()?.ply ?? moves.length;
+    const myPlies = Math.floor((ply + (sess.color === 'w' ? 1 : 0)) / 2);
+    if (myPlies < 1 || takebackReq || ply - lastTakebackPlyRef.current < 2) {
+      showToast(myPlies < 1 ? 'Geri alınacak hamlen yok' : 'Yeni bir istek için birkaç hamle beklemelisin');
+      return play('error');
+    }
+    lastTakebackPlyRef.current = ply;
+    play('click');
+    mod.requestTakeback(sess.code, sess.uid, ply).then(
+      () => showToast('Geri alma isteği gönderildi'),
+      () => showToast('İstek gönderilemedi. Veritabanı kurallarının güncel olduğundan emin ol.')
+    );
+  };
+  const onAnswerTakeback = (accept: boolean, tries = 0) => {
+    const sess = onlineRef.current;
+    const mod = onlineModRef.current;
+    const req = takebackReqRef.current;
+    if (!sess || !mod || !req) return;
+    if (tries === 0) play('click');
+    const ply = api().getGameState?.()?.ply ?? moves.length;
+    // istekteki son hamle bu tarafa henüz ulaşmadıysa kısa bir süre bekle
+    if (accept && req.ply > ply && tries < 20) {
+      window.setTimeout(() => onAnswerTakeback(true, tries + 1), 250);
+      return;
+    }
+    if (!accept || req.ply !== ply) {
+      mod.clearTakeback(sess.code);
+      setTakebackReq(null);
+      if (accept) showToast('İstekten sonra hamle oynandı, geri alma iptal');
+      return;
+    }
+    // isteyenin (rakibin) son hamlesine kadar sil: rakip rengi oppColor; ply i'yi oynayan renk i çiftse beyaz
+    const oppColor = sess.color === 'w' ? 'b' : 'w';
+    let from = ply - 1;
+    while (from >= 0 && (from % 2 === 0 ? 'w' : 'b') !== oppColor) from--;
+    if (from < 0) {
+      mod.clearTakeback(sess.code);
+      return;
+    }
+    setTakebackReq(null);
+    mod.acceptTakeback(sess.code, from, ply).catch(() => showToast('Geri alma uygulanamadı'));
+  };
+
+  // Katedral Mührü eylemleri
+  const sealNew = () => {
+    play('click');
+    const r = newRun();
+    saveRun(r);
+    setSealRun(r);
+  };
+  const sealPick = (id: RuneId) => {
+    const r = sealRun;
+    if (!r || !r.offer || !r.offer.includes(id)) return;
+    play('coin');
+    const next: SealRun = { ...r, runes: [...r.runes, id], offer: null };
+    saveRun(next);
+    setSealRun(next);
+  };
+  const sealStart = () => {
+    const r = sealRun;
+    if (!r || r.offer) return;
+    const b0 = BOTS[sealBotIndex(r.round)];
+    const b: Bot = { ...b0, level: sealThinkLevel(r, b0.level) };
+    // maç başlarken sefer "maçta" olarak kaydedilir: oyun kapanırsa ya da maçtan çıkılırsa sefer biter
+    const inMatch = { ...r, inMatch: true };
+    saveRun(inMatch);
+    sealPendingRef.current = r;
+    startGame(b, 'w', false, null, sealPosition(r));
+  };
+  const sealAbandon = () => {
+    play('click');
+    if (sealRun) {
+      const r = sealRun;
+      updateProfile((prev) => ({ ...prev, seal: { best: Math.max(prev.seal?.best || 0, r.round), runs: (prev.seal?.runs || 0) + 1, done: prev.seal?.done || 0 } }));
+    }
+    saveRun(null);
+    setSealRun(null);
+  };
+
+  // Arkadaşlar
+  const onAddFriend = async () => {
+    const acc = accountRef.current;
+    if (!acc || !friendInput.trim()) return;
+    setFriendBusy(true);
+    try {
+      const mod = await loadOnline();
+      await mod.addFriend(acc.uid, friendInput);
+      setFriendInput('');
+      showToast('Arkadaş eklendi');
+      play('coin');
+    } catch (e) {
+      const mod = onlineModRef.current;
+      setMpError(mod ? mod.friendlyError(e) : String(e));
+      play('error');
+    } finally {
+      setFriendBusy(false);
+    }
+  };
+  const onRemoveFriend = async (fuid: string) => {
+    const acc = accountRef.current;
+    if (!acc) return;
+    const mod = await loadOnline();
+    mod.removeFriend(acc.uid, fuid).catch(() => {});
+  };
+  const onInviteFriend = (fuid: string) => {
+    play('click');
+    pendingInviteRef.current = { to: fuid };
+    createOnlineRoom();
+  };
+  const onAcceptInvite = (inv: { from: string; code: string }) => {
+    const acc = accountRef.current;
+    play('click');
+    if (acc && onlineModRef.current) onlineModRef.current.clearInvite(acc.uid, inv.from);
+    setInvites((l) => l.filter((x) => x.from !== inv.from));
+    if (screenRef.current === 'game' && onlineRef.current && !result) {
+      showToast('Önce mevcut maçını bitir');
+      return;
+    }
+    setScreen('multiplayer');
+    setMpView('home');
+    setJoinInput(inv.code);
+    joinOnlineRoom(inv.code);
+  };
+  const onDismissInvite = (from: string) => {
+    const acc = accountRef.current;
+    if (acc && onlineModRef.current) onlineModRef.current.clearInvite(acc.uid, from);
+    setInvites((l) => l.filter((x) => x.from !== from));
   };
 
   const playAsGuest = () => {
@@ -1214,10 +2517,36 @@ export default function App() {
   }, [moves]);
 
   const isHotseat = bot.id === 'hotseat';
+  // izleyici de iki tarafı tarafsız görür (kazandın/kaybettin yerine beyaz/siyah kazandı)
+  const twoSided = isHotseat || isSpectator;
+  const specNames = isSpectator ? onlineRef.current?.names : undefined;
   const playerInCheck = check && (isHotseat || check.color === playerColor);
+  // Bulmaca serisi: son çözülen gün bugün ya da dünse seri sürüyor
+  const today = dayKey();
+  const pzStats = profile.puzzles;
+  const shownStreak = pzStats && pzStats.lastDaily && dayDiff(pzStats.lastDaily, today) <= 1 ? pzStats.streak : 0;
+  const dailyDone = Boolean(pzStats?.days?.[today] && pzStats.days[today] !== 'revealed');
+  const lastWeek = Array.from({ length: 7 }).map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    const key = dayKey(d);
+    return { key, state: pzStats?.days?.[key], label: ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'][(d.getDay() + 6) % 7] };
+  });
+
+  // 3D ses: maç sürerken mangallardan meşale çıtırtısı gelir
+  useEffect(() => {
+    if ((screen === 'game' || screen === 'puzzle') && !result && profile.settings.sound && profile.settings.sound3d !== false) startCrackle();
+    else stopCrackle();
+    return () => stopCrackle();
+  }, [screen, result, profile.settings.sound, profile.settings.sound3d]);
+
+  // Müzik ruh hâli: menüde yumuşak, maçta tam, şahta kalp atışı, maç sonunda kısık
+  useEffect(() => {
+    setMusicMood(screen === 'puzzle' ? 'game' : screen !== 'game' ? 'menu' : result ? 'end' : check ? 'check' : 'game');
+  }, [screen, result, check]);
   const sideToMove: 'w' | 'b' = moves.length % 2 === 0 ? 'w' : 'b';
   const nameOf = (c: 'w' | 'b') =>
-    isHotseat ? (c === 'w' ? 'Beyaz oyuncu' : 'Siyah oyuncu') : c === playerColor ? profile.name : bot.name;
+    specNames ? specNames[c] : isHotseat ? (c === 'w' ? 'Beyaz oyuncu' : 'Siyah oyuncu') : c === playerColor ? profile.name : bot.name;
   const clockEl = (c: 'w' | 'b') =>
     clockOn ? (
       <div
@@ -1258,7 +2587,7 @@ export default function App() {
       <div id="canvas-container"></div>
 
       {/* Üst bilgi çubuğu (menü ekranları) */}
-      {screen !== 'game' && screen !== 'loading' && screen !== 'auth' && (
+      {screen !== 'game' && screen !== 'puzzle' && screen !== 'loading' && screen !== 'auth' && (
         <div className="topbar">
           <div
             className={`topbar-chip account-chip ${account ? 'signed' : ''}`}
@@ -1277,8 +2606,9 @@ export default function App() {
           <div className="topbar-chip" title="Altın">
             <span className="coin">●</span> {profile.gold.toLocaleString('tr-TR')}
           </div>
-          <div className="topbar-chip" title="Puan (Elo)">
+          <div className="topbar-chip" id="topbar-rating" title={`Puan (Elo) · Rütbe: ${rankFor(profile.rating).name}`}>
             <span className="rating-icon">♞</span> {profile.rating}
+            <span className="rank-chip">{rankFor(profile.rating).icon} {rankFor(profile.rating).name}</span>
           </div>
         </div>
       )}
@@ -1350,7 +2680,7 @@ export default function App() {
                   {account ? <span className="badge ok">Hesap</span> : <span className="badge">Misafir</span>}
                 </div>
                 <div className="menu-profile-meta">
-                  {profile.rating} puan • {profile.wins}G {profile.draws}B {profile.losses}M
+                  {rankFor(profile.rating).name} • {profile.rating} puan • {profile.wins}G {profile.draws}B {profile.losses}M
                 </div>
                 {showcase.length > 0 && (
                   <div className="menu-badges" id="menu-badges">
@@ -1369,6 +2699,26 @@ export default function App() {
             <button className="menu-btn primary" id="btn-menu-play" onClick={() => openScreen('bots')}>
               <span className="menu-btn-icon">⚔</span> Oyna
               <span className="menu-btn-sub">Bot ya da arkadaşına karşı</span>
+            </button>
+            <button className="menu-btn puzzle" id="btn-menu-puzzle" onClick={() => { play('click'); openDaily(); }}>
+              <span className="menu-btn-icon">🧩</span> Günün Bulmacası
+              <span className="menu-btn-sub">
+                {dailyDone ? '✓ Bugün çözüldü' : `${WEEKDAY_LEVEL[(new Date().getDay() + 6) % 7]} • yeni bulmaca`}
+                {shownStreak > 0 ? ` • 🔥 ${shownStreak} gün` : ''}
+              </span>
+            </button>
+            <button className="menu-btn puzzle" id="btn-menu-rush" onClick={startRush}>
+              <span className="menu-btn-icon">⛓️</span> Taktik Zindanı
+              <span className="menu-btn-sub">
+                3 dakika, 3 can, giderek zorlaşan bulmacalar{profile.puzzles?.rushBest ? ` • En iyi: ${profile.puzzles.rushBest}` : ''}
+              </span>
+            </button>
+            <button className="menu-btn story" id="btn-menu-seal" onClick={() => openScreen('seal')}>
+              <span className="menu-btn-icon">🔏</span> Katedral Mührü
+              <span className="menu-btn-sub">
+                {sealRun ? `Süren sefer: ${sealRun.round + 1}. maç • ${sealRun.runes.length} rün` : '6 maçlık sefer, her zaferde bir rün'}
+                {profile.seal?.best ? ` • En iyi: ${profile.seal.best}/${SEAL_ROUNDS}` : ''}
+              </span>
             </button>
             <button className="menu-btn story" id="btn-menu-story" onClick={() => openScreen('story')}>
               <span className="menu-btn-icon">📖</span> Hikâye Modu
@@ -1439,7 +2789,7 @@ export default function App() {
             <p>
               {AUTHOR}'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer,
               meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve
-              tematik skinler, başarımlar, hesap sistemi ve online çok oyunculu mod içerir. İnternetsiz ve API anahtarı
+              tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, Katedral Mührü seferi, üç mekân, 3D ses, temaya özel müzik, İngilizce arayüz, hesap sistemi ve online çok oyunculu mod (rastgele eşleşme, arkadaşlar, davet bağlantısı, izleyici ve maç tekrarı, hazır mesajlar, online Büyücü Düellosu) içerir. İnternetsiz ve API anahtarı
               olmadan çalışır.
             </p>
             <div className="about-grid">
@@ -1453,7 +2803,15 @@ export default function App() {
               </div>
               <div>
                 <b>Temalar</b>
-                <span>Mısır, Viking, Japon ve Maya setleri</span>
+                <span>Mısır, Viking, Japon ve Maya setleri, her birinin kendi müziği</span>
+              </div>
+              <div>
+                <b>Bulmacalar</b>
+                <span>Lichess bulmaca veritabanından (CC0) seçilmiş 1.326 bulmaca</span>
+              </div>
+              <div>
+                <b>Açılışlar</b>
+                <span>Lichess açılış veri setinden (CC0) 3.864 açılış adı</span>
               </div>
               <div>
                 <b>Kullanılan açık kaynaklar</b>
@@ -1519,6 +2877,11 @@ export default function App() {
               </div>
               <div className="bot-quote">“{bot.quote}”</div>
               <div className="bot-desc">{bot.description}</div>
+              {bot.style && (
+                <div className="bot-style" id="bot-style">
+                  ⚔ {bot.style.label}
+                </div>
+              )}
               {bot.id !== 'hotseat' && (
               <div className="bot-reward">
                 Galibiyet ödülü: <b>{bot.reward}</b> altın
@@ -1547,6 +2910,24 @@ export default function App() {
                 ))}
               </div>
               )}
+              <div className="clock-pick mode-pick" id="mode-pick">
+                <span className="clock-pick-label">✦ Mod</span>
+                {GAME_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    id={`mode-${m.id}`}
+                    className={`clock-opt ${modeChoice === m.id ? 'active' : ''}`}
+                    onClick={() => {
+                      play('click');
+                      setModeChoice(m.id);
+                      localStorage.setItem('cm_game_mode', m.id);
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              {modeChoice !== 'classic' && <div className="mode-note">{GAME_MODES.find((m) => m.id === modeChoice)?.note}</div>}
               <div className="clock-pick" id="clock-pick">
                 <span className="clock-pick-label">⏱ Süre</span>
                 {CLOCKS.map((c) => (
@@ -1564,6 +2945,50 @@ export default function App() {
               </div>
               <button className="play-btn" id="btn-start-game" onClick={() => startGame()}>
                 Oyna
+              </button>
+              <button
+                className="link-btn import-btn"
+                id="btn-import-open"
+                onClick={() => {
+                  play('click');
+                  setImportError(null);
+                  setImportOpen(true);
+                }}
+              >
+                ♟ FEN veya PGN'den başla
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importOpen && (
+        <div className="modal-backdrop" id="import-modal" onClick={() => setImportOpen(false)}>
+          <div className="modal import-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Pozisyondan başla</h2>
+            <p className="muted">
+              Bir FEN ya da PGN yapıştır. PGN'de son pozisyondan devam edilir. Seçili rakip ve renkle oynanır; bu maçlar puanı, altını ve başarımları
+              etkilemez.
+            </p>
+            <textarea
+              id="import-text"
+              rows={6}
+              spellCheck={false}
+              value={importText}
+              placeholder={'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3\nveya\n1. e4 e5 2. Nf3 Nc6 3. Bb5'}
+              onChange={(e) => setImportText(e.target.value)}
+            />
+            {importError && (
+              <div className="import-error" id="import-error">
+                {importError}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button className="modal-btn primary" id="btn-import-start" onClick={startImported}>
+                Başla
+              </button>
+              <button className="modal-btn ghost" onClick={() => setImportOpen(false)}>
+                Vazgeç
               </button>
             </div>
           </div>
@@ -1781,6 +3206,17 @@ export default function App() {
                 })}
               </div>
             </div>
+            <div className="rank-card" id="rank-card">
+              <span className="rank-icon">{rankFor(profile.rating).icon}</span>
+              <div>
+                <b>{rankFor(profile.rating).name}</b>
+                <small>
+                  {rankFor(profile.rating).next
+                    ? `Sonraki rütbe ${rankFor(profile.rating).next!.name}: ${rankFor(profile.rating).next!.min - profile.rating} puan kaldı`
+                    : 'En yüksek rütbedesin'}
+                </small>
+              </div>
+            </div>
             <div className="stat-grid">
               <div className="stat">
                 <b>{profile.rating}</b>
@@ -1903,6 +3339,26 @@ export default function App() {
                 onMouseUp={() => play('move')}
               />
             </label>
+            <label className="toggle-row">
+              <span>
+                Müzik ve ambiyans
+                <small>Her temanın kendi müziği ve ortam sesi var: katedral orgu, Mısır udu, Viking boruları, Japon kotosu, Maya marimbası</small>
+              </span>
+              <input type="checkbox" id="set-music" checked={profile.settings.music !== false} onChange={(e) => setSetting('music', e.target.checked)} />
+            </label>
+            <label className="toggle-row">
+              <span>Müzik düzeyi</span>
+              <input
+                type="range"
+                id="set-music-volume"
+                min={0}
+                max={1}
+                step={0.05}
+                value={profile.settings.musicVolume ?? 0.5}
+                disabled={profile.settings.music === false}
+                onChange={(e) => setSetting('musicVolume', Number(e.target.value))}
+              />
+            </label>
             <div className="toggle-row">
               <span>
                 Animasyon hızı
@@ -1943,6 +3399,50 @@ export default function App() {
                   ] as const
                 ).map(([id, label]) => (
                   <button key={id} id={`set-gfx-${id}`} className={profile.settings.gfx === id ? 'active' : ''} onClick={() => setSetting('gfx', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="toggle-row">
+              <span>
+                Dil / Language
+                <small>Arayüz dili. Interface language.</small>
+              </span>
+              <div className="seg" id="set-lang" data-no-i18n>
+                {(
+                  [
+                    ['tr', 'Türkçe'],
+                    ['en', 'English']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-lang-${id}`} className={(profile.settings.lang || 'tr') === id ? 'active' : ''} onClick={() => setSetting('lang', id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="toggle-row">
+              <span>
+                3D ses
+                <small>Taş sesleri tahtadaki yerinden gelir; mermer sürtünmesi, kılıç çarpışması, gotik çan ve meşale çıtırtısı eklenir</small>
+              </span>
+              <input type="checkbox" id="set-sound3d" checked={profile.settings.sound3d !== false} onChange={(e) => setSetting('sound3d', e.target.checked)} />
+            </label>
+            <div className="toggle-row">
+              <span>
+                Mekân
+                <small>Maçın oynandığı yer: ışıklar, sis, meşale alevi ve havada süzülen kar ya da kor değişir</small>
+              </span>
+              <div className="seg" id="set-venue">
+                {(
+                  [
+                    ['cathedral', 'Katedral'],
+                    ['ice', 'Buz Mabedi'],
+                    ['obsidian', 'Obsidyen Mahzen']
+                  ] as const
+                ).map(([id, label]) => (
+                  <button key={id} id={`set-venue-${id}`} className={(profile.settings.venue || 'cathedral') === id ? 'active' : ''} onClick={() => setSetting('venue', id)}>
                     {label}
                   </button>
                 ))}
@@ -2115,6 +3615,115 @@ export default function App() {
           );
         })()}
 
+      {/* KATEDRAL MÜHRÜ (roguelike sefer) */}
+      {screen === 'seal' && (
+        <div className="page narrow" id="seal-screen">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Katedral Mührü</h1>
+          </div>
+          <div className="card seal-intro">
+            <p>
+              Beyaz taşlarla {SEAL_ROUNDS} botu sırayla yenmeye çalış. Her maçtan önce üç ründen birini seçersin; rünler sefer boyunca birikir. Bir
+              yenilgi ya da beraberlik seferi bitirir, maçtan çıkmak teslim olmak sayılır. Satranç puanını etkilemez; her zafer altın kazandırır,
+              mührü kıran {SEAL_FINAL_BONUS} altın bonus alır.
+            </p>
+            <div className="seal-stats" id="seal-stats">
+              En iyi sefer: <b>{profile.seal?.best || 0}</b>/{SEAL_ROUNDS} • Kırılan mühür: <b>{profile.seal?.done || 0}</b>
+            </div>
+          </div>
+          {!sealRun ? (
+            <div className="card center">
+              <button className="play-btn" id="btn-seal-new" onClick={sealNew}>
+                Yeni Sefer Başlat
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="seal-path" id="seal-path">
+                {Array.from({ length: SEAL_ROUNDS }, (_, i) => {
+                  const b = BOTS[sealBotIndex(i)];
+                  return (
+                    <div key={i} className={`seal-node ${i < sealRun.round ? 'won' : i === sealRun.round ? 'current' : ''}`}>
+                      <span className="seal-ava" style={{ borderColor: b.color }}>
+                        {i < sealRun.round ? '✓' : b.avatar}
+                      </span>
+                      <small>{b.name}</small>
+                    </div>
+                  );
+                })}
+              </div>
+              {sealRun.runes.length > 0 && (
+                <div className="seal-owned" id="seal-owned">
+                  {sealRun.runes.map((id, i) => {
+                    const r = runeById(id)!;
+                    return (
+                      <span key={i} className="seal-chip" title={r.desc}>
+                        {r.icon} {r.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {sealRun.offer ? (
+                <div className="card">
+                  <h2>Bir rün seç</h2>
+                  <div className="seal-offer">
+                    {sealRun.offer.map((id, i) => {
+                      const r = runeById(id)!;
+                      return (
+                        <button key={id} className="seal-rune" id={`seal-rune-${i}`} onClick={() => sealPick(id)}>
+                          <span className="seal-rune-icon">{r.icon}</span>
+                          <b>{r.name}</b>
+                          <small>{r.desc}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="card center">
+                  {(() => {
+                    const b = BOTS[sealBotIndex(sealRun.round)];
+                    return (
+                      <>
+                        <div className="mp-label">
+                          {sealRun.round + 1}. maç: {b.avatar} {b.name} ({b.elo})
+                        </div>
+                        <p className="muted">Zafer ödülü: {sealGold(sealRun, sealRun.round)} altın</p>
+                        <button className="play-btn" id="btn-seal-start" onClick={sealStart}>
+                          Maça Başla
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+              <div className="center">
+                <button className="small-btn ghost" id="btn-seal-abandon" onClick={sealAbandon}>
+                  Seferi bırak
+                </button>
+              </div>
+            </>
+          )}
+          <div className="card seal-runes-all">
+            <h2>Rünler</h2>
+            <ul>
+              {RUNES.map((r) => (
+                <li key={r.id}>
+                  <b>
+                    {r.icon} {r.name}
+                  </b>{' '}
+                  {r.desc}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {/* ÇOK OYUNCULU (ONLINE, ODA KODU) */}
       {screen === 'multiplayer' && (
         <div className="page narrow">
@@ -2124,7 +3733,23 @@ export default function App() {
             </button>
             <h1>Çok Oyunculu</h1>
           </div>
-          {mpView === 'waiting' ? (
+          {mpView === 'searching' ? (
+            <div className="card center" id="mp-searching">
+              <div className="mp-label">Rastgele rakip aranıyor</div>
+              <div className="waiting-dots">
+                {CLOCKS.find((c) => c.id === mpClock)?.label || 'Süresiz'}{mpDuel ? ' Büyücü Düellosu' : ''} için rakip bekleniyor
+                <span className="thinking-dots" style={{ ['--bot-color' as string]: '#4ea8de' }}>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+              <p>Aynı süre ayarını ve aynı oyun türünü seçmiş biri sıraya girince maç kendiliğinden başlar.</p>
+              <button className="modal-btn ghost" id="btn-cancel-search" onClick={cancelWaiting}>
+                İptal
+              </button>
+            </div>
+          ) : mpView === 'waiting' ? (
             <div className="card center">
               <div className="mp-label">Oda kodun</div>
               <div className="room-code" id="room-code-display">
@@ -2139,7 +3764,20 @@ export default function App() {
               >
                 Kodu kopyala
               </button>
-              <p>Bu kodu arkadaşına gönder. O, Çok Oyunculu &gt; Odaya Katıl ekranına kodu yazınca maç başlar.</p>
+              <button
+                className="small-btn"
+                id="btn-copy-invite"
+                onClick={() => {
+                  const link = onlineModRef.current?.inviteLink(mpCode) || '';
+                  navigator.clipboard
+                    ?.writeText(`3D Chess: Cathedral Mate'te benimle oyna! Oda kodu: ${mpCode}\nOyun açıksa bu bağlantıya tıkla: ${link}`)
+                    .catch(() => {});
+                  showToast('Davet metni kopyalandı');
+                }}
+              >
+                Davet bağlantısını kopyala
+              </button>
+              <p>Bu kodu ya da davet bağlantısını arkadaşına gönder. Kodu Çok Oyunculu &gt; Odaya Katıl ekranına yazınca ya da bağlantıya tıklayınca maç başlar.</p>
               <div className="waiting-dots">
                 Rakip bekleniyor
                 <span className="thinking-dots" style={{ ['--bot-color' as string]: '#4ea8de' }}>
@@ -2172,8 +3810,31 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <button className="play-btn" id="btn-create-room" onClick={createOnlineRoom} disabled={!!mpBusy}>
+                <div className="clock-pick" id="mp-clock-pick">
+                  <span className="clock-pick-label">⏱ Süre</span>
+                  {CLOCKS.map((c) => (
+                    <button
+                      key={c.id}
+                      id={`mp-clock-${c.id.replace('+', '-')}`}
+                      className={`clock-opt ${mpClock === c.id ? 'active' : ''}`}
+                      onClick={() => {
+                        play('click');
+                        setMpClock(c.id);
+                      }}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+                <label className="mp-duel-toggle">
+                  <input type="checkbox" id="mp-duel" checked={mpDuel} onChange={(e) => setMpDuel(e.target.checked)} />
+                  🔮 Büyücü Düellosu (büyülerle, puansız)
+                </label>
+                <button className="play-btn" id="btn-create-room" onClick={() => createOnlineRoom()} disabled={!!mpBusy}>
                   Oda Kur
+                </button>
+                <button className="play-btn ghost" id="btn-find-match" onClick={findRandomMatch} disabled={!!mpBusy}>
+                  🎲 Rastgele Rakip Bul
                 </button>
               </div>
               <div className="card">
@@ -2193,11 +3854,67 @@ export default function App() {
                 <button
                   className="play-btn"
                   id="btn-join-room"
-                  onClick={joinOnlineRoom}
+                  onClick={() => joinOnlineRoom()}
                   disabled={!!mpBusy || joinInput.length !== 5}
                 >
                   Katıl
                 </button>
+                <button
+                  className="play-btn ghost"
+                  id="btn-spectate"
+                  onClick={() => spectateOnlineRoom()}
+                  disabled={!!mpBusy || joinInput.length !== 5}
+                  title="Süren maçı izle ya da biten maçı baştan oynat"
+                >
+                  👁 İzle / Tekrar
+                </button>
+              </div>
+              <div className="card friends-card" id="friends-card">
+                <h2>Arkadaşlar</h2>
+                {account ? (
+                  <>
+                    <div className="friend-add">
+                      <input
+                        className="code-input small"
+                        id="input-friend"
+                        value={friendInput}
+                        maxLength={18}
+                        placeholder="Kullanıcı adı"
+                        onChange={(e) => setFriendInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') onAddFriend();
+                        }}
+                      />
+                      <button className="small-btn" id="btn-add-friend" onClick={onAddFriend} disabled={friendBusy || friendInput.trim().length < 3}>
+                        Ekle
+                      </button>
+                    </div>
+                    {friends.length === 0 ? (
+                      <p className="muted">Henüz arkadaşın yok. Kullanıcı adıyla ekleyebilirsin.</p>
+                    ) : (
+                      <ul className="friend-list" id="friend-list">
+                        {friends
+                          .slice()
+                          .sort((a, b) => Number(b.on) - Number(a.on) || a.name.localeCompare(b.name, 'tr'))
+                          .map((f) => (
+                            <li key={f.uid} className={f.on ? 'on' : ''}>
+                              <span className="friend-dot" />
+                              <span className="friend-name">{f.name}</span>
+                              <span className="friend-state">{f.on ? 'Çevrimiçi' : 'Çevrimdışı'}</span>
+                              <button className="small-btn" disabled={!f.on || !!mpBusy} onClick={() => onInviteFriend(f.uid)}>
+                                Davet et
+                              </button>
+                              <button className="small-btn ghost" title="Arkadaşlıktan çıkar" onClick={() => onRemoveFriend(f.uid)}>
+                                ✕
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </>
+                ) : (
+                  <p className="muted">Arkadaş listesi ve davetler için hesabınla giriş yapmalısın.</p>
+                )}
               </div>
               <div className="mp-status">
                 {mpBusy && <span>{mpBusy}</span>}
@@ -2210,7 +3927,7 @@ export default function App() {
       )}
 
       {/* OYUN İÇİ ARAYÜZ: motor bu öğeleri kimlikleriyle bulduğu için hep sayfada durur */}
-      <div className={`game-hud ${screen === 'game' ? 'visible' : ''}`}>
+      <div className={`game-hud ${screen === 'game' || screen === 'puzzle' ? 'visible' : ''}`}>
         <button
           type="button"
           className="hud-btn mobile-only-restore-ui"
@@ -2230,6 +3947,11 @@ export default function App() {
                 Beyaz taşlar
               </span>
             </div>
+            {screen === 'game' && opening && (
+              <div className="opening-pill" id="opening-name" title={`${opening.eco} · ${opening.original}`}>
+                <span className="opening-eco">{opening.eco}</span> {opening.name}
+              </div>
+            )}
           </div>
           <div className="hud-group" id="hud-right">
             <button className="hud-btn active" id="btn-cam-player" title="Oyuncu kamerası (tekrar tıkla: taraf değiştir)">
@@ -2250,13 +3972,136 @@ export default function App() {
           </div>
         </div>
 
+        {/* Bulmaca paneli */}
+        {screen === 'puzzle' && pz && (
+          <aside className="side-panel puzzle-panel" id="puzzle-panel">
+            {pz.kind === 'rush' && rush && (
+              <div className="rush-head" id="rush-head">
+                <div className="pz-kicker">⛓️ Taktik Zindanı</div>
+                <div className="rush-stats">
+                  <span className="rush-time" id="rush-time">
+                    ⏱ {(() => {
+                      const left = Math.max(0, Math.ceil(((rush.over ? rush.endAt : rush.endAt) - (rush.over ? rush.endAt : rushNow)) / 1000));
+                      return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+                    })()}
+                  </span>
+                  <span className="rush-lives" id="rush-lives">
+                    {Array.from({ length: RUSH_LIVES }).map((_, i) => (
+                      <i key={i} className={i < rush.lives ? 'on' : ''}>
+                        ♥
+                      </i>
+                    ))}
+                  </span>
+                  <span className="rush-score" id="rush-score">
+                    {rush.score}
+                  </span>
+                </div>
+                {rush.over && (
+                  <div className="rush-over" id="rush-over">
+                    <b>Zindan kapandı: {rush.score} bulmaca</b>
+                    {rush.best && rush.score > 0 && <span> • Yeni rekor!</span>}
+                    <div>
+                      <span className="coin">●</span> +{rush.reward || 0} altın
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="pz-head">
+              <div className="pz-kicker">
+                {pz.kind === 'daily' ? `Günün Bulmacası • ${WEEKDAY_NAMES[pz.weekday]}` : pz.kind === 'rush' ? 'Zindan bulmacası' : 'Alıştırma Bulmacası'}
+              </div>
+              <div className="pz-title">
+                {pz.puzzle.moves.length > 0 && (pz.puzzle.fen.split(' ')[1] === 'w' ? 'Siyah' : 'Beyaz')} oynar ve kazanır
+              </div>
+              <div className="pz-meta">
+                <span className="pz-chip">♞ {pz.puzzle.rating}</span>
+                {pz.kind === 'daily' && <span className="pz-chip">{WEEKDAY_LEVEL[pz.weekday]}</span>}
+                <span className="pz-chip">{Math.ceil((pz.puzzle.moves.length - 1) / 2)} hamle</span>
+              </div>
+              {themeLabels(pz.puzzle.themes).length > 0 && (
+                <div className="pz-themes">{themeLabels(pz.puzzle.themes).join(' • ')}</div>
+              )}
+            </div>
+            <div className={`pz-status ${pz.status}`} id="puzzle-status">
+              {pz.status === 'play' &&
+                (pz.idx === 0 ? 'Rakip oynuyor…' : pz.idx % 2 === 1 ? 'Sıra sende. En iyi hamleyi bul.' : 'Rakip yanıt veriyor…')}
+              {pz.status === 'correct' && 'Doğru! Devam et.'}
+              {pz.status === 'wrong' && 'Bu hamle değil. Tekrar dene.'}
+              {pz.status === 'solved' && (pz.note || 'Çözdün!')}
+              {pz.status === 'revealed' && 'Çözüm gösterildi. Yarın yeni bir bulmaca seni bekliyor.'}
+              {pz.status === 'error' && 'Bu bulmaca yüklenemedi. Bir sonrakini dene.'}
+            </div>
+            <div className="pz-progress">
+              {Array.from({ length: Math.ceil((pz.puzzle.moves.length - 1) / 2) }).map((_, i) => (
+                <i key={i} className={Math.floor(pz.idx / 2) > i ? 'done' : ''} />
+              ))}
+            </div>
+            {(pz.status === 'solved' || pz.status === 'revealed') && pz.reward !== undefined && (
+              <div className="pz-reward" id="puzzle-reward">
+                {pz.reward > 0 ? (
+                  <>
+                    <span className="coin">●</span> +{pz.reward} altın
+                  </>
+                ) : (
+                  'Bu sefer ödül yok'
+                )}
+              </div>
+            )}
+            {pz.kind !== 'rush' && (<>
+            <div className="pz-streak" id="puzzle-streak">
+              🔥 Günlük seri: <b>{shownStreak}</b> gün
+              <span className="pz-best">En iyi: {profile.puzzles?.best || 0} • Çözülen: {profile.puzzles?.solved || 0}</span>
+            </div>
+            <div className="pz-week" title="Son 7 gün">
+              {lastWeek.map((d) => (
+                <span key={d.key} className={`pz-day ${d.state || ''} ${d.key === today ? 'today' : ''}`} title={d.key}>
+                  {d.label}
+                </span>
+              ))}
+            </div>
+            </>)}
+            <div className="action-row pz-actions">
+              {pz.kind === 'rush' ? (
+                <button className="act-btn" id="btn-rush-restart" onClick={startRush}>
+                  <span>⟳</span>Yeni tur
+                </button>
+              ) : pz.status !== 'solved' && pz.status !== 'revealed' && pz.status !== 'error' ? (
+                <>
+                  <button className="act-btn" id="btn-pz-hint" onClick={onPuzzleHint} disabled={pz.idx % 2 === 0}>
+                    <span>💡</span>İpucu
+                  </button>
+                  <button className="act-btn" id="btn-pz-reveal" onClick={onPuzzleReveal} disabled={pz.idx === 0}>
+                    <span>👁</span>Çözüm
+                  </button>
+                </>
+              ) : (
+                <button className="act-btn" id="btn-pz-next" onClick={() => startPractice()}>
+                  <span>➜</span>Alıştırma
+                </button>
+              )}
+              <button className="act-btn" id="btn-pz-retry" onClick={() => (pz.kind === 'daily' ? openDaily() : runPuzzle({ ...pz }))}>
+                <span>⟳</span>Baştan
+              </button>
+              <button className="act-btn" id="btn-pz-menu" onClick={goMenu}>
+                <span>☰</span>Menü
+              </button>
+            </div>
+            <a className="pz-source" href={puzzleUrl(pz.puzzle.id)} target="_blank" rel="noreferrer">
+              Bulmaca: Lichess veritabanı (CC0) #{pz.puzzle.id}
+            </a>
+          </aside>
+        )}
+
         {/* Sağ panel: oyuncu kartları ve hamleler */}
+        {screen === 'game' && (
         <aside className="side-panel">
           <div className={`player-card opponent ${thinking ? 'thinking' : ''}`} style={{ ['--bot-color' as string]: bot.color }}>
             <div className="pc-avatar">{bot.avatar}</div>
             <div className="pc-info">
               <div className="pc-name">
-                {nameOf(oppColor)} {!isHotseat && <span className="pc-elo">({bot.elo})</span>}
+                {nameOf(oppColor)} {!twoSided && <span className="pc-elo">({bot.elo})</span>}
+                {duelOn && duel && <span className="pc-mana" title="Mana">◆ {duel.mana[oppColor]}</span>}
                 {thinking && (
                   <span className="thinking-dots">
                     <i />
@@ -2291,26 +4136,56 @@ export default function App() {
 
           {/* Online maçta ipucu ve geri al yok: düğmeler gizlenir (DOM'da kalır, motor ipucu dinleyicisi bu düğmeye bağlı) */}
           <div className={`action-row ${isOnline ? 'online' : ''}`}>
-            <button className="act-btn" id="btn-ai-move" onClick={onHint} title="İpucu: en iyi hamleyi göster" disabled={!!result || isOnline} hidden={isOnline}>
-              <span>💡</span>İpucu
+            <button
+              className="act-btn"
+              id="btn-ai-move"
+              onClick={onHint}
+              title={sealOn ? `Kâhin Gözü: ${sealHintsLeft} ipucu hakkın kaldı` : 'İpucu: en iyi hamleyi göster'}
+              disabled={!!result || isOnline || (sealOn && sealHintsLeft <= 0)}
+              hidden={isOnline}
+            >
+              <span>💡</span>
+              {sealOn ? `İpucu (${sealHintsLeft})` : 'İpucu'}
             </button>
-            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline} hidden={isOnline}>
+            <button className="act-btn" id="btn-takeback" onClick={onTakeback} title="Hamleni geri al" disabled={!!result || isOnline || sealOn} hidden={isOnline}>
               <span>↶</span>Geri Al
             </button>
+            {isOnline && !isSpectator && (
+              <button className="act-btn" id="btn-offer-draw" onClick={onOfferDraw} title="Beraberlik teklif et" disabled={!!result || Boolean(drawOffer?.mine)}>
+                <span>½</span>Berabere
+              </button>
+            )}
+            {isOnline && !isSpectator && modeOn !== 'duel' && (
+              <button
+                className="act-btn"
+                id="btn-takeback-req"
+                onClick={onRequestTakeback}
+                title="Rakipten hamleni geri almak için izin iste"
+                disabled={!!result || Boolean(takebackReq)}
+              >
+                <span>↶</span>Geri İste
+              </button>
+            )}
+            {isOnline && !isSpectator && (
+              <button className="act-btn" id="btn-chat" onClick={() => setChatOpen((v) => !v)} title="Hazır mesaj gönder">
+                <span>💬</span>Mesaj
+              </button>
+            )}
             <button
               className="act-btn danger"
               id="btn-resign"
               onClick={() => setConfirmResign(true)}
               title="Teslim ol"
               disabled={!!result}
+              hidden={isSpectator}
             >
               <span>⚑</span>Teslim
             </button>
             <button
               className="act-btn"
               id="btn-reset"
-              onClick={() => (isOnline ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
-              disabled={isOnline}
+              onClick={() => (isOnline || sealOn ? undefined : startGame(bot, storyCtx ? 'w' : colorChoice, false, storyCtx))}
+              disabled={isOnline || sealOn}
               title="Aynı rakiple yeni oyun"
             >
               <span>⟳</span>Yeni
@@ -2324,7 +4199,8 @@ export default function App() {
             <div className="pc-avatar me">{profile.name.slice(0, 1).toUpperCase()}</div>
             <div className="pc-info">
               <div className="pc-name">
-                {nameOf(playerColor)} {!isHotseat && <span className="pc-elo">({profile.rating})</span>}
+                {nameOf(playerColor)} {!twoSided && <span className="pc-elo">({profile.rating})</span>}
+                {duelOn && duel && <span className="pc-mana" title="Mana">◆ {duel.mana[playerColor]}</span>}
               </div>
               <div className="pc-captured" id="captured-tray">
                 {capturedBy[playerColor].map((t, i) => (
@@ -2339,8 +4215,53 @@ export default function App() {
             <div className={`pc-color ${playerColor}`} />
           </div>
         </aside>
+        )}
 
         <div id="hud-bottom">
+          {screen === 'game' && duelOn && duel && duel.active && (() => {
+            const side: 'w' | 'b' = twoSided ? duel.turn : playerColor;
+            const myTurn = duel.turn === side && !result && !thinking && !isSpectator;
+            const mana = duel.mana[side];
+            return (
+              <div className={`spell-bar ${myTurn ? '' : 'waiting'}`} id="spell-bar">
+                <div className="mana-row" title={`Mana: ${mana}/${duel.max}`}>
+                  {twoSided && <span className="mana-side">{side === 'w' ? 'Beyaz' : 'Siyah'}</span>}
+                  {Array.from({ length: duel.max }).map((_, i) => (
+                    <i key={i} className={i < mana ? 'full' : ''} />
+                  ))}
+                  <span className="mana-num" id="mana-num">{mana}</span>
+                </div>
+                <div className="spell-row">
+                  {SPELLS.map((sp) => {
+                    const can = myTurn && !duel.cast && mana >= sp.cost && (sp.id !== 'revive' || duel.canRevive[side]);
+                    return (
+                      <button
+                        key={sp.id}
+                        id={`spell-${sp.id}`}
+                        className={`spell-btn ${sp.id} ${duel.targeting === sp.id ? 'targeting' : ''}`}
+                        disabled={!can && duel.targeting !== sp.id}
+                        title={`${sp.name} (${sp.cost} mana, kısayol ${sp.key}): ${sp.desc}`}
+                        onClick={() => pickSpell(sp.id)}
+                      >
+                        <span className="spell-icon">{sp.icon}</span>
+                        <span className="spell-name">{sp.name}</span>
+                        <span className="spell-cost">{sp.cost}◆</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="spell-hint">
+                  {duel.targeting
+                    ? 'Hedef kareyi tahtada seç (iptal: Esc)'
+                    : duel.cast && myTurn
+                    ? 'Büyünü yaptın, şimdi hamleni oyna'
+                    : myTurn
+                    ? 'Hamlenden önce bir büyü yapabilirsin (1, 2, 3)'
+                    : 'Rakibin sırası'}
+                </div>
+              </div>
+            );
+          })()}
           <div className="hint-pill" id="controls-hint">
             <strong>Kontroller:</strong> Taşa tıkla, sonra hedef kareye • Sol sürükle: döndür • Sağ tık: kare işaretle • Tahtada sağ sürükle: ok çiz, boşlukta: kaydır • Tekerlek:
             yakınlaş • WASD + R/F: serbest kamera • H: arayüzü gizle
@@ -2363,7 +4284,7 @@ export default function App() {
             <div key={checkFlash} className={`check-banner ${playerInCheck ? 'mine' : 'theirs'}`} role="alert">
               <div className="check-title">ŞAH!</div>
               <div className="check-sub">
-                {isHotseat
+                {twoSided
                   ? `${check.color === 'w' ? 'Beyaz' : 'Siyah'} şah tehdidi altında! Şahı kurtaran bir hamle yapılmalı (${check.escapeMoves} geçerli hamle var).`
                   : playerInCheck
                   ? `Şahın tehdit altında! Şahı kurtaran bir hamle yapmalısın (${check.escapeMoves} geçerli hamle var).`
@@ -2382,6 +4303,65 @@ export default function App() {
           </div>
         )}
         {isOnline && mpError && screen === 'game' && !result && <div className="disconnect-pill">{mpError}</div>}
+        {isOnline && screen === 'game' && (
+          <div className="net-pill" id="net-pill">
+            {isSpectator && <span className="spec-tag">👁 İzleyici</span>}
+            {netDown ? (
+              <span className="net-bad">⚠ Bağlantı yok</span>
+            ) : ping !== null ? (
+              <span className={ping > 400 ? 'net-bad' : ping > 150 ? 'net-mid' : 'net-good'} id="ping-ms">
+                📶 {ping} ms
+              </span>
+            ) : null}
+            {specCount > 0 && <span id="spec-count">👁 {specCount}</span>}
+          </div>
+        )}
+        {isOnline && screen === 'game' && chatOpen && !isSpectator && (
+          <div className="chat-pop" id="chat-pop">
+            {(onlineModRef.current?.QUICK_CHAT || []).map((t, i) => (
+              <button key={i} className="chat-opt" id={`chat-opt-${i}`} onClick={() => sendQuickChat(i)}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+        {isOnline && screen === 'game' && chatBubbles.length > 0 && (
+          <div className="chat-bubbles" id="chat-bubbles">
+            {chatBubbles.map((b) => (
+              <div key={b.id} className={`chat-bubble ${b.mine ? 'mine' : ''}`}>
+                <b>{b.who}:</b> {b.text}
+              </div>
+            ))}
+          </div>
+        )}
+        {isOnline && takebackReq && !takebackReq.mine && !result && screen === 'game' && !isSpectator && (
+          <div className="offer-pill" id="takeback-offer">
+            <span>↶ {bot.name} hamlesini geri almak istiyor</span>
+            <button className="small-btn" id="btn-takeback-accept" onClick={() => onAnswerTakeback(true)}>
+              İzin ver
+            </button>
+            <button className="small-btn ghost" id="btn-takeback-decline" onClick={() => onAnswerTakeback(false)}>
+              Reddet
+            </button>
+          </div>
+        )}
+        {isOnline && takebackReq && takebackReq.mine && !result && screen === 'game' && (
+          <div className="offer-pill mine">↶ Geri alma isteğin rakibe iletildi</div>
+        )}
+        {isOnline && drawOffer && !drawOffer.mine && !result && screen === 'game' && (
+          <div className="offer-pill" id="draw-offer">
+            <span>½ {bot.name} beraberlik teklif ediyor</span>
+            <button className="small-btn" id="btn-draw-accept" onClick={() => onAnswerDraw(true)}>
+              Kabul et
+            </button>
+            <button className="small-btn ghost" id="btn-draw-decline" onClick={() => onAnswerDraw(false)}>
+              Reddet
+            </button>
+          </div>
+        )}
+        {isOnline && drawOffer && drawOffer.mine && !result && screen === 'game' && (
+          <div className="offer-pill mine">½ Beraberlik teklifin rakibe iletildi</div>
+        )}
 
         {/* Teslim onayı */}
         {confirmResign && (
@@ -2406,10 +4386,10 @@ export default function App() {
           <div className="modal-backdrop">
             <div className={`modal result ${result.outcome}`}>
               <div className="result-crown">
-                {isHotseat ? (result.winner === 'w' ? '♔' : result.winner === 'b' ? '♚' : '½') : result.outcome === 'win' ? '♔' : result.outcome === 'loss' ? '♚' : '½'}
+                {twoSided ? (result.winner === 'w' ? '♔' : result.winner === 'b' ? '♚' : '½') : result.outcome === 'win' ? '♔' : result.outcome === 'loss' ? '♚' : '½'}
               </div>
               <h2>
-                {isHotseat
+                {twoSided
                   ? result.winner === 'w'
                     ? 'Beyaz kazandı!'
                     : result.winner === 'b'
@@ -2423,9 +4403,9 @@ export default function App() {
               </h2>
               <div className="result-reason">
                 {REASON_TEXT[result.reason] || result.reason}
-                {!isHotseat && ` • ${bot.name} (${bot.elo})`}
+                {!twoSided && ` • ${bot.name} (${bot.elo})`}
               </div>
-              {!isHotseat && (
+              {!twoSided && (
               <div className="result-stats">
                 <div className="rs">
                   <span>Puan</span>
@@ -2471,13 +4451,13 @@ export default function App() {
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
               )}
-              {!isHotseat && result.outcome === 'win' && (
+              {!twoSided && result.outcome === 'win' && (
                 <button className="analyze-btn card-btn" id="btn-victory-card" onClick={() => setCardOpen(true)}>
                   <span>🏆</span> Zafer Kartı
                   <small>Berk Elmalı mühürlü kartı kaydet ya da panoya kopyala</small>
                 </button>
               )}
-              {moves.length >= 2 && (
+              {moves.length >= 2 && !specialMode && (
                 <button className="analyze-btn" id="btn-analyze" onClick={runAnalysis}>
                   <span>🔍</span> Maçı Analiz Et
                   <small>İsabet yüzdesi, hata listesi ve anlatıcı yorumu (çevrimdışı)</small>
@@ -2485,14 +4465,31 @@ export default function App() {
               )}
               <div className="modal-actions">
                 {isOnline ? (
+                  <>
+                    <button className="modal-btn primary" id="btn-rematch" onClick={onRematch} disabled={rematch.me} hidden={isSpectator}>
+                      {rematch.me ? (rematch.opp ? 'Yeni oda kuruluyor…' : 'Rövanş istendi, rakip bekleniyor') : rematch.opp ? 'Rövanşı Kabul Et' : 'Rövanş'}
+                    </button>
+                    <button
+                      className="modal-btn"
+                      onClick={() => {
+                        goMenu();
+                        setScreen('multiplayer');
+                      }}
+                    >
+                      Yeni Oda
+                    </button>
+                  </>
+                ) : sealOn ? (
                   <button
                     className="modal-btn primary"
+                    id="btn-seal-continue"
                     onClick={() => {
+                      setShowResult(false);
                       goMenu();
-                      setScreen('multiplayer');
+                      setScreen('seal');
                     }}
                   >
-                    Yeni Oda
+                    {sealRun ? 'Rün Seç' : 'Katedral Mührü'}
                   </button>
                 ) : storyCtx ? (
                   (() => {
@@ -2550,9 +4547,16 @@ export default function App() {
                 <button className="modal-btn" onClick={() => setShowResult(false)}>
                   Tahtayı İncele
                 </button>
-                <button className="modal-btn" id="btn-pgn" onClick={onCopyPgn}>
-                  PGN Kopyala
-                </button>
+                {(!specialMode || modeOn === 'chess960') && (
+                  <button className="modal-btn" id="btn-pgn" onClick={onCopyPgn}>
+                    PGN Kopyala
+                  </button>
+                )}
+                {!specialMode && (
+                  <button className="modal-btn" id="btn-fen" onClick={onCopyFen}>
+                    FEN Kopyala
+                  </button>
+                )}
                 <button className="modal-btn ghost" onClick={goMenu}>
                   Ana Menü
                 </button>
@@ -2698,6 +4702,21 @@ export default function App() {
       </div>
 
       {toast && <div className="toast">{toast}</div>}
+      {invites.length > 0 && screen !== 'auth' && (
+        <div className="invite-stack" id="invite-stack">
+          {invites.slice(0, 3).map((inv) => (
+            <div className="offer-pill invite" key={inv.from}>
+              <span>✉ {inv.name} seni maça davet ediyor</span>
+              <button className="small-btn" id="btn-invite-accept" onClick={() => onAcceptInvite(inv)}>
+                Katıl
+              </button>
+              <button className="small-btn ghost" onClick={() => onDismissInvite(inv.from)}>
+                Yok say
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -2734,7 +4753,7 @@ function AnalysisView({ data, whiteName, blackName }: { data: Analysis; whiteNam
     .map((m, i) => ({ i: i + 1, cls: m.cls }))
     .filter((m) => m.cls === 'blunder' || m.cls === 'mistake' || m.cls === 'inaccuracy')
     .map((m) => ({ i: m.i, color: CLASS_INFO[m.cls].color }));
-  const order = ['best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'] as const;
+  const order = ['brilliant', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'blunder'] as const;
   const cell = (m?: Analysis['moves'][number]) =>
     m ? (
       <span

@@ -20,6 +20,17 @@ const ROOK_DIRS = [-16, -1, 1, 16];
 
 const CR_WK = 1, CR_WQ = 2, CR_BK = 4, CR_BQ = 8;
 
+// Varyantlar: 0 klasik (Chess960 ve Savaş Sisi de kural olarak klasiktir), 1 Sunak Hâkimiyeti, 2 Atomik
+export const V_STANDARD = 0, V_KOTH = 1, V_ATOMIC = 2;
+const VARIANT_IDS = { standard: V_STANDARD, chess960: V_STANDARD, fog: V_STANDARD, koth: V_KOTH, atomic: V_ATOMIC };
+const HILL = [0x33, 0x34, 0x43, 0x44]; // d5 e5 d4 e4
+function onHill(sq) { return sq === 0x33 || sq === 0x34 || sq === 0x43 || sq === 0x44; }
+function kingsTouch(a, b) {
+  if (a < 0 || b < 0) return false;
+  return Math.abs((a >> 4) - (b >> 4)) <= 1 && Math.abs((a & 7) - (b & 7)) <= 1;
+}
+const AROUND = [-17, -16, -15, -1, 1, 15, 16, 17];
+
 const MATE = 30000;
 const INF = 32000;
 
@@ -205,11 +216,23 @@ export class Position {
     this.stack = [];
     this.hist1 = [];
     this.hist2 = [];
+    this.variant = V_STANDARD;
+    // rok dosyaları (Chess960 için): şah, şah kanadı kalesi, vezir kanadı kalesi
+    this.kf = 4; this.kr = 7; this.qr = 0;
+    this.boom = []; // Atomik: patlayan taşlar (hamle başına)
+    // Bot kişiliği: aggr > 0 saldırgan (taşlarını rakip şaha yaklaştırır), < 0 savunmacı (kendi şahının çevresinde tutar)
+    this.aggr = 0;
+    this.aggrSide = -1; // botun rengi (WHITE/BLACK)
   }
 
   /** ep: geçerken alma hedef karesi {r,c} (son hamle iki kare piyon ilerlemesiyse) */
-  static fromCells(cells, turn, ep) {
+  static fromCells(cells, turn, ep, opts) {
     const p = new Position();
+    if (opts && typeof opts === 'object') {
+      p.variant = VARIANT_IDS[opts.variant] || V_STANDARD;
+      const cf = opts.castle;
+      if (cf && typeof cf.k === 'number') { p.kf = cf.k; p.kr = cf.kr; p.qr = cf.qr; }
+    }
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const cell = cells[r][c];
@@ -221,15 +244,27 @@ export class Position {
         if (t === KING) p.kings[col ? 1 : 0] = sq;
       }
     }
+    if (p.variant === V_ATOMIC) {
+      // şahı olmayan taraf (patlamış) için -1
+      let wk = false, bk = false;
+      for (let sq = 0; sq < 128; sq++) {
+        if (sq & 0x88) continue;
+        if (p.b[sq] === (WHITE | KING)) wk = true;
+        if (p.b[sq] === (BLACK | KING)) bk = true;
+      }
+      if (!wk) p.kings[0] = -1;
+      if (!bk) p.kings[1] = -1;
+    }
     const moved = (r, c) => Boolean(cells[r][c] && cells[r][c].hasMoved);
     const is = (r, c, type, color) => cells[r][c] && cells[r][c].type === type && cells[r][c].color === color;
-    if (is(7, 4, 'king', 'w') && !moved(7, 4)) {
-      if (is(7, 7, 'rook', 'w') && !moved(7, 7)) p.castle |= CR_WK;
-      if (is(7, 0, 'rook', 'w') && !moved(7, 0)) p.castle |= CR_WQ;
+    const kf = p.kf, kr = p.kr, qr = p.qr;
+    if (is(7, kf, 'king', 'w') && !moved(7, kf)) {
+      if (is(7, kr, 'rook', 'w') && !moved(7, kr)) p.castle |= CR_WK;
+      if (is(7, qr, 'rook', 'w') && !moved(7, qr)) p.castle |= CR_WQ;
     }
-    if (is(0, 4, 'king', 'b') && !moved(0, 4)) {
-      if (is(0, 7, 'rook', 'b') && !moved(0, 7)) p.castle |= CR_BK;
-      if (is(0, 0, 'rook', 'b') && !moved(0, 0)) p.castle |= CR_BQ;
+    if (is(0, kf, 'king', 'b') && !moved(0, kf)) {
+      if (is(0, kr, 'rook', 'b') && !moved(0, kr)) p.castle |= CR_BK;
+      if (is(0, qr, 'rook', 'b') && !moved(0, qr)) p.castle |= CR_BQ;
     }
     p.side = turn === 'b' ? BLACK : WHITE;
     if (ep && typeof ep.r === 'number') {
@@ -260,6 +295,7 @@ export class Position {
   key() { return `${this.h1 >>> 0}:${this.h2 >>> 0}`; }
 
   attacked(sq, by) {
+    if (sq < 0) return false;
     const b = this.b;
     // piyonlar
     if (by === WHITE) {
@@ -303,7 +339,32 @@ export class Position {
   }
 
   inCheck(side = this.side) {
-    return this.attacked(this.kings[side ? 1 : 0], side ^ 8);
+    const k = this.kings[side ? 1 : 0];
+    if (this.variant === V_ATOMIC) {
+      if (k < 0 || this.kings[side ? 0 : 1] < 0) return false;
+      if (kingsTouch(k, this.kings[side ? 0 : 1])) return false;
+    }
+    return this.attacked(k, side ^ 8);
+  }
+
+  /** make() sonrasında: hamleyi yapan taraf için hamle yasa dışı mı? */
+  illegalAfter() {
+    const mover = this.side ^ 8;
+    if (this.variant === V_ATOMIC) {
+      const mine = this.kings[mover ? 1 : 0], theirs = this.kings[mover ? 0 : 1];
+      if (mine < 0) return true; // kendi şahını patlatamazsın
+      if (theirs < 0) return false; // rakip şah patladı: kazanan hamle
+      if (kingsTouch(mine, theirs)) return false;
+      return this.attacked(mine, this.side);
+    }
+    return this.attacked(this.kings[mover ? 1 : 0], this.side);
+  }
+
+  /** Sıradaki taraf varyant kuralıyla kaybetti mi (atomik: şahı patladı, tepe: rakip şah merkezde)? */
+  lost() {
+    if (this.variant === V_ATOMIC) return this.kings[this.side ? 1 : 0] < 0;
+    if (this.variant === V_KOTH) return onHill(this.kings[this.side ? 0 : 1]);
+    return false;
   }
 
   // Hamle kodlama: from | to<<7 | flags<<14  (flags: 1=rok, 2=terfi)
@@ -355,32 +416,12 @@ export class Position {
           if (to & 0x88) continue;
           const tp = b[to];
           if (tp) {
-            if ((tp & 8) === them) out[n++] = sq | (to << 7);
+            if ((tp & 8) === them && !(t === KING && this.variant === V_ATOMIC)) out[n++] = sq | (to << 7);
           } else if (!capturesOnly) {
             out[n++] = sq | (to << 7);
           }
         }
-        if (t === KING && !capturesOnly) {
-          if (us === WHITE && sq === 0x74) {
-            if ((this.castle & CR_WK) && !b[0x75] && !b[0x76] && b[0x77] === (WHITE | ROOK) &&
-              !this.attacked(0x74, BLACK) && !this.attacked(0x75, BLACK) && !this.attacked(0x76, BLACK)) {
-              out[n++] = 0x74 | (0x76 << 7) | (1 << 14);
-            }
-            if ((this.castle & CR_WQ) && !b[0x73] && !b[0x72] && !b[0x71] && b[0x70] === (WHITE | ROOK) &&
-              !this.attacked(0x74, BLACK) && !this.attacked(0x73, BLACK) && !this.attacked(0x72, BLACK)) {
-              out[n++] = 0x74 | (0x72 << 7) | (1 << 14);
-            }
-          } else if (us === BLACK && sq === 0x04) {
-            if ((this.castle & CR_BK) && !b[0x05] && !b[0x06] && b[0x07] === (BLACK | ROOK) &&
-              !this.attacked(0x04, WHITE) && !this.attacked(0x05, WHITE) && !this.attacked(0x06, WHITE)) {
-              out[n++] = 0x04 | (0x06 << 7) | (1 << 14);
-            }
-            if ((this.castle & CR_BQ) && !b[0x03] && !b[0x02] && !b[0x01] && b[0x00] === (BLACK | ROOK) &&
-              !this.attacked(0x04, WHITE) && !this.attacked(0x03, WHITE) && !this.attacked(0x02, WHITE)) {
-              out[n++] = 0x04 | (0x02 << 7) | (1 << 14);
-            }
-          }
-        }
+        if (t === KING && !capturesOnly && this.castle) n = this.genCastles(out, n, sq, us);
       } else {
         const dirs = t === BISHOP ? BISHOP_DIRS : t === ROOK ? ROOK_DIRS : KING_OFFS;
         for (let i = 0; i < dirs.length; i++) {
@@ -401,62 +442,144 @@ export class Position {
     return n;
   }
 
+  // Rok (klasik ve Chess960): şah g/c dosyasına, kale f/d dosyasına gider.
+  // Şahla kale arasındaki ve gidecekleri karelerdeki tüm kareler (kendileri hariç) boş olmalı,
+  // şahın geçtiği kareler (başlangıç ve varış dahil) saldırı altında olmamalı.
+  genCastles(out, n, sq, us) {
+    const b = this.b;
+    const hr = us === WHITE ? 0x70 : 0x00;
+    if (sq !== hr + this.kf) return n;
+    const them = us ^ 8;
+    const wings = us === WHITE ? [[CR_WK, this.kr, 6, 5], [CR_WQ, this.qr, 2, 3]] : [[CR_BK, this.kr, 6, 5], [CR_BQ, this.qr, 2, 3]];
+    for (const [right, rf, kt, rt] of wings) {
+      if (!(this.castle & right)) continue;
+      const rsq = hr + rf;
+      if (b[rsq] !== (us | ROOK)) continue;
+      const lo = Math.min(this.kf, rf, kt, rt), hi = Math.max(this.kf, rf, kt, rt);
+      let clear = true;
+      for (let f = lo; f <= hi; f++) {
+        const s2 = hr + f;
+        if (s2 !== sq && s2 !== rsq && b[s2]) { clear = false; break; }
+      }
+      if (!clear) continue;
+      // saldırı kontrolü: şah ve kale tahtadan kaldırılmış gibi
+      const kp = b[sq], rp = b[rsq];
+      b[sq] = 0; b[rsq] = 0;
+      let safe = true;
+      const k0 = Math.min(this.kf, kt), k1 = Math.max(this.kf, kt);
+      for (let f = k0; f <= k1; f++) {
+        if (this.attacked(hr + f, them)) { safe = false; break; }
+      }
+      b[sq] = kp; b[rsq] = rp;
+      if (safe) out[n++] = sq | ((hr + kt) << 7) | (F_CASTLE << 14);
+    }
+    return n;
+  }
+
+  castleRookSquares(to) {
+    const hr = to & 0x70;
+    return (to & 7) === 6 ? [hr + this.kr, hr + 5] : [hr + this.qr, hr + 3];
+  }
+
   make(m) {
     const from = m & 127, to = (m >> 7) & 127, flags = (m >> 14) & 7;
     const b = this.b;
-    const pc = b[from], cap = b[to];
-    this.stack.push(cap, this.castle, this.ep, this.h1, this.h2);
+    const pc = b[from];
+    const castling = (flags & F_CASTLE) !== 0;
+    const cap = castling ? 0 : b[to];
+    this.stack.push(cap, this.castle, this.ep, this.h1, this.h2, this.kings[0], this.kings[1]);
     this.hist1.push(this.h1); this.hist2.push(this.h2);
     let h1 = this.h1 ^ ZC1[this.castle] ^ ZS1;
     let h2 = this.h2 ^ ZC2[this.castle] ^ ZS2;
     if (this.ep >= 0) { h1 ^= ZE1[this.ep & 7]; h2 ^= ZE2[this.ep & 7]; }
     this.ep = -1;
-    h1 ^= ZP1[pc][from]; h2 ^= ZP2[pc][from];
-    if (cap) { h1 ^= ZP1[cap][to]; h2 ^= ZP2[cap][to]; }
-    if (flags & F_EP) {
-      const csq = to + (pc & 8 ? -16 : 16);
-      const cp = b[csq];
-      h1 ^= ZP1[cp][csq]; h2 ^= ZP2[cp][csq];
-      b[csq] = 0;
-    }
-    let placed = pc;
-    if (flags & F_PROMO) placed = (pc & 8) | (((m >> 17) & 7) || QUEEN);
-    b[to] = placed; b[from] = 0;
-    if ((pc & 7) === PAWN && Math.abs(to - from) === 32) {
-      const esq = (from + to) >> 1;
-      // yalnızca rakip piyon geçerken alabilecekse işaretle
-      const theirPawn = (pc & 8 ^ 8) | PAWN;
-      if ((!((to - 1) & 0x88) && b[to - 1] === theirPawn) || (!((to + 1) & 0x88) && b[to + 1] === theirPawn)) {
-        this.ep = esq;
-        h1 ^= ZE1[esq & 7]; h2 ^= ZE2[esq & 7];
+    const white = (pc & 8) === 0;
+    if (castling) {
+      const [rf, rt] = this.castleRookSquares(to);
+      const rook = b[rf];
+      h1 ^= ZP1[pc][from] ^ ZP1[rook][rf] ^ ZP1[pc][to] ^ ZP1[rook][rt];
+      h2 ^= ZP2[pc][from] ^ ZP2[rook][rf] ^ ZP2[pc][to] ^ ZP2[rook][rt];
+      b[from] = 0; b[rf] = 0;
+      b[to] = pc; b[rt] = rook;
+      this.kings[white ? 0 : 1] = to;
+      this.castle &= white ? ~(CR_WK | CR_WQ) : ~(CR_BK | CR_BQ);
+      if (this.variant === V_ATOMIC) this.boom.push(null);
+    } else {
+      h1 ^= ZP1[pc][from]; h2 ^= ZP2[pc][from];
+      if (cap) { h1 ^= ZP1[cap][to]; h2 ^= ZP2[cap][to]; }
+      let epCap = false;
+      if (flags & F_EP) {
+        const csq = to + (pc & 8 ? -16 : 16);
+        const cp = b[csq];
+        h1 ^= ZP1[cp][csq]; h2 ^= ZP2[cp][csq];
+        b[csq] = 0;
+        epCap = true;
       }
-    }
-    h1 ^= ZP1[placed][to]; h2 ^= ZP2[placed][to];
-    if ((pc & 7) === KING) {
-      this.kings[pc & 8 ? 1 : 0] = to;
-      if (flags & 1) {
-        let rf, rt;
-        if (to === 0x76) { rf = 0x77; rt = 0x75; } else if (to === 0x72) { rf = 0x70; rt = 0x73; }
-        else if (to === 0x06) { rf = 0x07; rt = 0x05; } else { rf = 0x00; rt = 0x03; }
-        const rook = b[rf];
-        b[rt] = rook; b[rf] = 0;
-        h1 ^= ZP1[rook][rf] ^ ZP1[rook][rt];
-        h2 ^= ZP2[rook][rf] ^ ZP2[rook][rt];
+      let placed = pc;
+      if (flags & F_PROMO) placed = (pc & 8) | (((m >> 17) & 7) || QUEEN);
+      b[to] = placed; b[from] = 0;
+      if ((pc & 7) === PAWN && Math.abs(to - from) === 32) {
+        const esq = (from + to) >> 1;
+        const theirPawn = (pc & 8 ^ 8) | PAWN;
+        if ((!((to - 1) & 0x88) && b[to - 1] === theirPawn) || (!((to + 1) & 0x88) && b[to + 1] === theirPawn)) {
+          this.ep = esq;
+          h1 ^= ZE1[esq & 7]; h2 ^= ZE2[esq & 7];
+        }
       }
-      this.castle &= pc & 8 ? ~(CR_BK | CR_BQ) : ~(CR_WK | CR_WQ);
+      h1 ^= ZP1[placed][to]; h2 ^= ZP2[placed][to];
+      if ((pc & 7) === KING) {
+        this.kings[white ? 0 : 1] = to;
+        this.castle &= white ? ~(CR_WK | CR_WQ) : ~(CR_BK | CR_BQ);
+      }
+      // Atomik: taş alınca alan taş, alınan taş ve çevredeki piyon dışı taşlar patlar
+      if (this.variant === V_ATOMIC) {
+        if (cap || epCap) {
+          const gone = [to, placed];
+          b[to] = 0;
+          h1 ^= ZP1[placed][to]; h2 ^= ZP2[placed][to];
+          if ((placed & 7) === KING) this.kings[white ? 0 : 1] = -1;
+          for (let i = 0; i < 8; i++) {
+            const s2 = to + AROUND[i];
+            if (s2 & 0x88) continue;
+            const q = b[s2];
+            if (!q || (q & 7) === PAWN) continue;
+            gone.push(s2, q);
+            b[s2] = 0;
+            h1 ^= ZP1[q][s2]; h2 ^= ZP2[q][s2];
+            if ((q & 7) === KING) this.kings[q & 8 ? 1 : 0] = -1;
+          }
+          this.boom.push(gone);
+          for (let i = 0; i < gone.length; i += 2) this.clearRightsAt(gone[i]);
+        } else {
+          this.boom.push(null);
+        }
+      }
+      this.clearRightsAt(from);
+      this.clearRightsAt(to);
     }
-    if (from === 0x77 || to === 0x77) this.castle &= ~CR_WK;
-    if (from === 0x70 || to === 0x70) this.castle &= ~CR_WQ;
-    if (from === 0x07 || to === 0x07) this.castle &= ~CR_BK;
-    if (from === 0x00 || to === 0x00) this.castle &= ~CR_BQ;
     h1 ^= ZC1[this.castle]; h2 ^= ZC2[this.castle];
     this.side ^= 8;
     this.h1 = h1; this.h2 = h2;
   }
 
+  clearRightsAt(sq) {
+    if (sq === 0x70 + this.kr) this.castle &= ~CR_WK;
+    else if (sq === 0x70 + this.qr) this.castle &= ~CR_WQ;
+    else if (sq === this.kr) this.castle &= ~CR_BK;
+    else if (sq === this.qr) this.castle &= ~CR_BQ;
+    if (sq === 0x70 + this.kf) this.castle &= ~(CR_WK | CR_WQ);
+    else if (sq === this.kf) this.castle &= ~(CR_BK | CR_BQ);
+  }
+
   unmake(m) {
     const from = m & 127, to = (m >> 7) & 127, flags = (m >> 14) & 7;
     const b = this.b;
+    if (this.variant === V_ATOMIC) {
+      const gone = this.boom.pop();
+      if (gone) for (let i = 0; i < gone.length; i += 2) b[gone[i]] = gone[i + 1];
+    }
+    this.kings[1] = this.stack.pop();
+    this.kings[0] = this.stack.pop();
     this.h2 = this.stack.pop();
     this.h1 = this.stack.pop();
     this.ep = this.stack.pop();
@@ -464,19 +587,17 @@ export class Position {
     const cap = this.stack.pop();
     this.hist1.pop(); this.hist2.pop();
     this.side ^= 8;
+    if (flags & F_CASTLE) {
+      const [rf, rt] = this.castleRookSquares(to);
+      const king = b[to], rook = b[rt];
+      b[to] = 0; b[rt] = 0;
+      b[from] = king; b[rf] = rook;
+      return;
+    }
     let pc = b[to];
     if (flags & F_PROMO) pc = (pc & 8) | PAWN;
     b[from] = pc; b[to] = cap;
     if (flags & F_EP) b[to + (pc & 8 ? -16 : 16)] = (pc & 8 ^ 8) | PAWN;
-    if ((pc & 7) === KING) {
-      this.kings[pc & 8 ? 1 : 0] = from;
-      if (flags & 1) {
-        let rf, rt;
-        if (to === 0x76) { rf = 0x77; rt = 0x75; } else if (to === 0x72) { rf = 0x70; rt = 0x73; }
-        else if (to === 0x06) { rf = 0x07; rt = 0x05; } else { rf = 0x00; rt = 0x03; }
-        b[rf] = b[rt]; b[rt] = 0;
-      }
-    }
   }
 
   makeNull() {
@@ -502,7 +623,7 @@ export class Position {
     for (let i = 0; i < n; i++) {
       const m = buf[i];
       this.make(m);
-      if (!this.inCheck(this.side ^ 8)) res.push(m);
+      if (!this.illegalAfter()) res.push(m);
       this.unmake(m);
     }
     return res;
@@ -578,6 +699,28 @@ export class Position {
       if (bPawnFiles[f] > 1) extra += 14 * (bPawnFiles[f] - 1);
     }
     void wPawnMaxRank; void bPawnMaxRank;
+    if (this.aggr && this.aggrSide >= 0) {
+      const bot = this.aggrSide;
+      const target = this.kings[(this.aggr > 0 ? bot ^ 8 : bot) ? 1 : 0];
+      if (target >= 0) {
+        let near = 0;
+        for (let sq = 0; sq < 128; sq++) {
+          if (sq & 0x88) { sq += 7; continue; }
+          const pc = b[sq];
+          if (!pc || (pc & 8) !== bot) continue;
+          const t = pc & 7;
+          if (t === PAWN || t === KING) continue;
+          if (Math.max(Math.abs((sq >> 4) - (target >> 4)), Math.abs((sq & 7) - (target & 7))) <= 2) near++;
+        }
+        const bonus = Math.round(Math.abs(this.aggr) * near * 12);
+        extra += bot === WHITE ? bonus : -bonus;
+      }
+    }
+    if (this.variant === V_KOTH) {
+      // Sunak Hâkimiyeti: şahı merkeze yaklaştırmak değerli
+      const hillDist = (k) => (k < 0 ? 4 : Math.max(Math.abs((k >> 4) * 2 - 7), Math.abs((k & 7) * 2 - 7)) >> 1);
+      extra += (3 - hillDist(this.kings[0])) * 45 - (3 - hillDist(this.kings[1])) * 45;
+    }
     const ph = Math.min(24, phase);
     const mg = mgW - mgB, eg = egW - egB;
     const score = ((mg * ph + eg * (24 - ph)) / 24 | 0) + extra;
@@ -660,6 +803,7 @@ class Searcher {
     this.checkTime();
     if (this.stop) return 0;
     const pos = this.pos;
+    if (pos.variant && pos.lost()) return -MATE + ply;
     const stand = pos.evaluate();
     if (stand >= beta) return stand;
     if (stand > alpha) alpha = stand;
@@ -673,7 +817,7 @@ class Searcher {
       // delta budama
       if (pos.b[to] && stand + VICTIM[pos.b[to] & 7] + 200 < alpha && !(m >> 14 & 2)) continue;
       pos.make(m);
-      if (pos.inCheck(pos.side ^ 8)) { pos.unmake(m); continue; }
+      if (pos.illegalAfter()) { pos.unmake(m); continue; }
       const sc = -this.quiesce(-beta, -alpha, ply + 1);
       pos.unmake(m);
       if (this.stop) return 0;
@@ -685,6 +829,7 @@ class Searcher {
 
   search(depth, alpha, beta, ply, allowNull) {
     const pos = this.pos;
+    if (pos.variant && pos.lost()) return -MATE + ply;
     if (ply > 0 && pos.isRepetition()) return 0;
     const inCheck = pos.inCheck();
     if (inCheck) depth++;
@@ -724,7 +869,7 @@ class Searcher {
       const m = this.pickNext(moves, scores, n, i);
       const isCap = pos.b[(m >> 7) & 127] !== 0 || ((m >> 14) & F_EP) !== 0;
       pos.make(m);
-      if (pos.inCheck(pos.side ^ 8)) { pos.unmake(m); continue; }
+      if (pos.illegalAfter()) { pos.unmake(m); continue; }
       legal++;
       let sc;
       if (legal === 1) {
@@ -842,7 +987,8 @@ function gaussian() {
 function decodeMove(m) {
   const from = m & 127, to = (m >> 7) & 127;
   const pt = promoOf(m);
-  return { fromR: from >> 4, fromC: from & 7, toR: to >> 4, toC: to & 7, promotion: pt ? TYPE_NAMES[pt] : null, enPassant: Boolean((m >> 14) & F_EP) };
+  const castle = (m >> 14) & F_CASTLE ? ((to & 7) === 6 ? 'k' : 'q') : null;
+  return { fromR: from >> 4, fromC: from & 7, toR: to >> 4, toC: to & 7, promotion: pt ? TYPE_NAMES[pt] : null, enPassant: Boolean((m >> 14) & F_EP), castle };
 }
 
 /**
@@ -852,15 +998,53 @@ function decodeMove(m) {
  */
 export function findBestMove(req, level) {
   const cfg = typeof level === 'object' ? level : (BOT_LEVELS[level] || BOT_LEVELS[4]);
-  const pos = Position.fromCells(req.cells, req.turn, req.ep);
+  const pos = Position.fromCells(req.cells, req.turn, req.ep, req);
   // oyun geçmişindeki pozisyonlar (tekrar tespiti için)
   if (Array.isArray(req.history)) {
     for (const h of req.history) {
-      const hp = Position.fromCells(h.cells, h.turn, h.ep);
+      const hp = Position.fromCells(h.cells, h.turn, h.ep, req);
       pos.hist1.push(hp.h1); pos.hist2.push(hp.h2);
     }
   }
-  const rootMoves = pos.legalMoves();
+  let rootMoves = pos.legalMoves();
+  // Bot kişiliği: açılış repertuvarı ve saldırganlık
+  const style = req.style && typeof req.style === 'object' ? req.style : null;
+  if (style && typeof style.aggression === 'number' && style.aggression) {
+    pos.aggr = Math.max(-1, Math.min(1, style.aggression));
+    pos.aggrSide = pos.side;
+  }
+  if (style && Array.isArray(style.book) && Array.isArray(req.uciHistory) && req.uciHistory.length < 16) {
+    const played = req.uciHistory.join(' ');
+    const options = [];
+    for (const line of style.book) {
+      const mv = String(line).trim().split(/\s+/);
+      if (mv.length <= req.uciHistory.length) continue;
+      if (mv.slice(0, req.uciHistory.length).join(' ') !== played) continue;
+      options.push(mv[req.uciHistory.length]);
+    }
+    if (options.length) {
+      const pick = options[Math.floor(Math.random() * options.length)];
+      const hit = rootMoves.find((m) => {
+        const d = decodeMove(m);
+        const u = FILES[d.fromC] + (8 - d.fromR) + FILES[d.toC] + (8 - d.toR);
+        return u === pick.slice(0, 4) && (!d.promotion || d.promotion === 'queen');
+      });
+      if (hit) return { ...decodeMove(hit), score: 0, depth: 0, book: true };
+    }
+  }
+  // Büyücü Düellosu: donmuş taşlar oynayamaz, kalkanlı taşlar alınamaz (yalnızca bu hamle için)
+  const frozen = Array.isArray(req.frozen) ? req.frozen : [];
+  const shielded = Array.isArray(req.shielded) ? req.shielded : [];
+  if (frozen.length || shielded.length) {
+    const limited = rootMoves.filter((m) => {
+      const from = m & 127, to = (m >> 7) & 127;
+      if (frozen.some((s) => s.r * 16 + s.c === from)) return false;
+      if (shielded.some((s) => s.r * 16 + s.c === to)) return false;
+      if (((m >> 14) & F_EP) && shielded.some((s) => s.r * 16 + s.c === ((from & 0x70) | (to & 7)))) return false;
+      return true;
+    });
+    if (limited.length) rootMoves = limited;
+  }
   if (rootMoves.length === 0) return null;
   if (rootMoves.length === 1) return { ...decodeMove(rootMoves[0]), score: 0, depth: 0 };
 
@@ -896,22 +1080,23 @@ export function findBestMove(req, level) {
 // -----------------------------------------------------------------------------
 function sqName(sq) { return FILES[sq & 7] + (8 - (sq >> 4)); }
 
-function encode(pos, fromR, fromC, toR, toC, promo) {
+function encode(pos, fromR, fromC, toR, toC, promo, castle) {
   const from = fromR * 16 + fromC, to = toR * 16 + toC;
   const want = promo ? TYPE_IDS[promo] || QUEEN : QUEEN;
-  return (
-    pos.legalMoves().find(
-      (m) => (m & 127) === from && ((m >> 7) & 127) === to && (!((m >> 14) & F_PROMO) || promoOf(m) === want)
-    ) || 0
+  const list = pos.legalMoves().filter(
+    (m) => (m & 127) === from && ((m >> 7) & 127) === to && (!((m >> 14) & F_PROMO) || promoOf(m) === want)
   );
+  if (castle === true) return list.find((m) => (m >> 14) & F_CASTLE) || 0;
+  if (castle === false) return list.find((m) => !((m >> 14) & F_CASTLE)) || 0;
+  return list.find((m) => !((m >> 14) & F_CASTLE)) || list[0] || 0;
 }
 
 const PROMO_LETTER = { [QUEEN]: 'Q', [ROOK]: 'R', [BISHOP]: 'B', [KNIGHT]: 'N' };
 
 /** Hamle yapılmadan önceki pozisyona göre SAN (Nf3, exd5, O-O, e8=Q+, Qh7#). */
-export function moveToSAN(cells, turn, fromR, fromC, toR, toC, ep, promo) {
-  const pos = Position.fromCells(cells, turn, ep);
-  const m = encode(pos, fromR, fromC, toR, toC, promo);
+export function moveToSAN(cells, turn, fromR, fromC, toR, toC, ep, promo, opts) {
+  const pos = Position.fromCells(cells, turn, ep, opts);
+  const m = encode(pos, fromR, fromC, toR, toC, promo, opts ? opts.castleMove : undefined);
   if (!m) return `${FILES[fromC]}${8 - fromR}-${FILES[toC]}${8 - toR}`;
   const from = m & 127, to = (m >> 7) & 127;
   const pc = pos.b[from], t = pc & 7;
@@ -922,7 +1107,7 @@ export function moveToSAN(cells, turn, fromR, fromC, toR, toC, ep, promo) {
   } else if (t === PAWN) {
     san = (cap ? FILES[from & 7] + 'x' : '') + sqName(to) + ((m >> 14) & F_PROMO ? '=' + PROMO_LETTER[promoOf(m)] : '');
   } else {
-    const others = pos.legalMoves().filter((o) => o !== m && ((o >> 7) & 127) === to && pos.b[o & 127] === pc);
+    const others = pos.legalMoves().filter((o) => o !== m && ((o >> 7) & 127) === to && pos.b[o & 127] === pc && !((o >> 14) & F_CASTLE));
     let dis = '';
     if (others.length) {
       const sameFile = others.some((o) => ((o & 127) & 7) === (from & 7));
@@ -934,18 +1119,129 @@ export function moveToSAN(cells, turn, fromR, fromC, toR, toC, ep, promo) {
     san = SAN_LETTER[t] + dis + (cap ? 'x' : '') + sqName(to);
   }
   pos.make(m);
-  if (pos.inCheck()) san += pos.legalMoves().length === 0 ? '#' : '+';
+  if (pos.variant && pos.lost()) san += '#';
+  else if (pos.inCheck()) san += pos.legalMoves().length === 0 ? '#' : '+';
   return san;
 }
 
+/** Açılış kitabı anahtarı: FEN'in taş dizilimi, sıra ve rok hakları (ör. "rnbqkbnr/... w KQkq"). */
+export function fenKey(cells, turn, opts) {
+  const LET = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+  let s = '';
+  for (let r = 0; r < 8; r++) {
+    let e = 0;
+    for (let c = 0; c < 8; c++) {
+      const p = cells[r][c];
+      if (!p) { e++; continue; }
+      if (e) { s += e; e = 0; }
+      s += p.color === 'w' ? LET[p.type].toUpperCase() : LET[p.type];
+    }
+    if (e) s += e;
+    if (r < 7) s += '/';
+  }
+  const pos = Position.fromCells(cells, turn, null, opts);
+  let cr = '';
+  if (pos.castle & CR_WK) cr += 'K';
+  if (pos.castle & CR_WQ) cr += 'Q';
+  if (pos.castle & CR_BK) cr += 'k';
+  if (pos.castle & CR_BQ) cr += 'q';
+  return `${s} ${turn} ${cr || '-'}`;
+}
+
+/** Tam FEN. Chess960'ta rok hakları kale dosya harfleriyle (Shredder-FEN) yazılır. */
+export function toFEN(cells, turn, ep, opts, halfmove = 0, fullmove = 1) {
+  const key = fenKey(cells, turn, opts);
+  const [placement, side] = key.split(' ');
+  const pos = Position.fromCells(cells, turn, ep, opts);
+  let cr = '';
+  const shredder = opts && opts.variant === 'chess960';
+  const F = 'abcdefgh';
+  if (pos.castle & CR_WK) cr += shredder ? F[pos.kr].toUpperCase() : 'K';
+  if (pos.castle & CR_WQ) cr += shredder ? F[pos.qr].toUpperCase() : 'Q';
+  if (pos.castle & CR_BK) cr += shredder ? F[pos.kr] : 'k';
+  if (pos.castle & CR_BQ) cr += shredder ? F[pos.qr] : 'q';
+  const eps = ep && typeof ep.r === 'number' ? F[ep.c] + (8 - ep.r) : '-';
+  return `${placement} ${side} ${cr || '-'} ${eps} ${halfmove} ${fullmove}`;
+}
+
+/** Oynanamaz pozisyon nedenini (Türkçe) döndürür, sorun yoksa null. */
+export function positionProblem(cells, turn) {
+  let wk = 0, bk = 0, wp = 0, bp = 0, w = 0, b = 0;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = cells[r] && cells[r][c];
+      if (!p) continue;
+      if (p.color === 'w') w++; else b++;
+      if (p.type === 'king') { if (p.color === 'w') wk++; else bk++; }
+      if (p.type === 'pawn') {
+        if (r === 0 || r === 7) return 'Birinci veya sekizinci sırada piyon olamaz.';
+        if (p.color === 'w') wp++; else bp++;
+      }
+    }
+  }
+  if (wk !== 1 || bk !== 1) return 'Her iki tarafın da tam olarak bir şahı olmalı.';
+  if (wp > 8 || bp > 8 || w > 16 || b > 16) return 'Bir tarafta çok fazla taş var.';
+  const pos = Position.fromCells(cells, turn, null);
+  if (pos.inCheck(pos.side ^ 8)) return 'Sırası olmayan tarafın şahı tehdit altında; bu pozisyon oynanamaz.';
+  return null;
+}
+
 /** Pozisyon anahtarı (üç kez tekrar için). */
-export function positionKey(cells, turn, ep) {
-  return Position.fromCells(cells, turn, ep).key();
+export function positionKey(cells, turn, ep, opts) {
+  return Position.fromCells(cells, turn, ep, opts).key();
 }
 
 /** Arayüz için: verilen pozisyondaki yasal hamleler [{fromR,fromC,toR,toC,promotion,enPassant}] */
-export function legalMoveList(cells, turn, ep) {
-  return Position.fromCells(cells, turn, ep).legalMoves().map(decodeMove);
+export function legalMoveList(cells, turn, ep, opts) {
+  const pos = Position.fromCells(cells, turn, ep, opts);
+  if (pos.variant && pos.lost()) return [];
+  return pos.legalMoves().map(decodeMove);
+}
+
+/**
+ * Varyant kurallarıyla oyun durumu.
+ * @returns {{moves:number, inCheck:boolean, over:boolean, winner:'w'|'b'|null, reason:string|null}}
+ */
+export function gameStatus(cells, turn, ep, opts) {
+  const pos = Position.fromCells(cells, turn, ep, opts);
+  const other = turn === 'w' ? 'b' : 'w';
+  if (pos.variant === V_ATOMIC && pos.lost()) return { moves: 0, inCheck: false, over: true, winner: other, reason: 'explosion' };
+  if (pos.variant === V_KOTH && pos.lost()) return { moves: 0, inCheck: false, over: true, winner: other, reason: 'hill' };
+  const n = pos.legalMoves().length;
+  const inCheck = pos.inCheck();
+  if (n === 0) return { moves: 0, inCheck, over: true, winner: inCheck ? other : null, reason: inCheck ? 'checkmate' : 'stalemate' };
+  return { moves: n, inCheck, over: false, winner: null, reason: null };
+}
+
+/** Atomik: (toR,toC) karesindeki bir alışta patlayacak kareler (alan taş dahil). */
+export function atomicBlast(cells, toR, toC) {
+  const out = [[toR, toC]];
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const r = toR + dr, c = toC + dc;
+      if (r < 0 || r > 7 || c < 0 || c > 7) continue;
+      const p = cells[r][c];
+      if (p && p.type !== 'pawn') out.push([r, c]);
+    }
+  }
+  return out;
+}
+
+/** Chess960 başlangıç dizilimi (0..959). Dönen dizi a..h dosyaları için taş adları. */
+export function chess960BackRank(n) {
+  n = ((Math.floor(n) % 960) + 960) % 960;
+  const row = new Array(8).fill(null);
+  const free = () => row.map((p, i) => (p ? -1 : i)).filter((i) => i >= 0);
+  row[[1, 3, 5, 7][n % 4]] = 'bishop'; n = Math.floor(n / 4);
+  row[[0, 2, 4, 6][n % 4]] = 'bishop'; n = Math.floor(n / 4);
+  row[free()[n % 6]] = 'queen'; n = Math.floor(n / 6);
+  const KN = [[0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]][n];
+  const f1 = free();
+  row[f1[KN[0]]] = 'knight'; row[f1[KN[1]]] = 'knight';
+  const f2 = free();
+  row[f2[0]] = 'rook'; row[f2[1]] = 'king'; row[f2[2]] = 'rook';
+  return row;
 }
 
 /** Mat için yetersiz malzeme. */
@@ -976,8 +1272,9 @@ export { TYPE_NAMES };
  * @param {{cells:any[][], turn:'w'|'b', ep?:{r:number,c:number}|null}} req
  */
 export function analyzePosition(req, timeMs = 300, maxDepth = 64) {
-  const pos = Position.fromCells(req.cells, req.turn, req.ep);
+  const pos = Position.fromCells(req.cells, req.turn, req.ep, req);
   const sign = req.turn === 'b' ? -1 : 1;
+  if (pos.variant && pos.lost()) return { score: -sign * 10000, mate: 0, best: null, bestSan: null, depth: 0, terminal: true };
   const moves = pos.legalMoves();
   if (moves.length === 0) {
     // mat ya da pat
@@ -996,7 +1293,7 @@ export function analyzePosition(req, timeMs = 300, maxDepth = 64) {
   const best = decodeMove(res.move);
   let bestSan = null;
   try {
-    bestSan = moveToSAN(req.cells, req.turn, best.fromR, best.fromC, best.toR, best.toC, req.ep, best.promotion);
+    bestSan = moveToSAN(req.cells, req.turn, best.fromR, best.fromC, best.toR, best.toC, req.ep, best.promotion, { ...req, castleMove: Boolean(best.castle) });
   } catch (e) {}
   return { score: sign * score, mate: mate === null ? null : sign * mate, best, bestSan, depth: res.depth, terminal: false };
 }

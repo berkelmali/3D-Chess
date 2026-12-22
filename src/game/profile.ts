@@ -16,6 +16,16 @@ export type Settings = {
   gfx: 'high' | 'medium' | 'low';
   /** Tepkisel katedral: şahta kızıl meşaleler, oyun sonunda sis */
   atmosphere: boolean;
+  /** Müzik ve tema ambiyansı */
+  music: boolean;
+  /** Müzik ses düzeyi (0–1), efektlerden ayrı */
+  musicVolume: number;
+  /** Mekân: 'cathedral' | 'ice' (Buz Mabedi) | 'obsidian' (Obsidyen Mahzen) */
+  venue: 'cathedral' | 'ice' | 'obsidian';
+  /** 3D ses: stereo konum ve ortam sesleri */
+  sound3d: boolean;
+  /** Arayüz dili */
+  lang: 'tr' | 'en';
 };
 
 export type Profile = {
@@ -42,9 +52,34 @@ export type Profile = {
   feats: { mates: number };
   /** Profilde sergilenen rozetler (başarım id'leri, en fazla 3) */
   showcase: string[];
+  /** Bulmacalar: günlük seri ve sayaçlar */
+  puzzles: PuzzleStats;
+  /** Katedral Mührü: en iyi sefer (zafer sayısı), biten sefer sayısı, kırılan mühür sayısı */
+  seal?: { best: number; runs: number; done: number };
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
+
+export type PuzzleStats = {
+  /** Art arda çözülen günlük bulmaca sayısı */
+  streak: number;
+  best: number;
+  /** Son çözülen günlük bulmacanın günü (YYYY-AA-GG) */
+  lastDaily: string;
+  /** Toplam çözülen bulmaca (günlük + alıştırma) */
+  solved: number;
+  /** Günlük bulmaca geçmişi: gün → 'clean' (hatasız) | 'solved' (hatalı ama çözdü) | 'revealed' (çözüme baktı) */
+  days: Record<string, 'clean' | 'solved' | 'revealed'>;
+  /** Son alıştırma bulmacaları (tekrar gelmesin diye) */
+  recent: string[];
+  /** Taktik Zindanı: en yüksek skor ve oynanan tur */
+  rushBest: number;
+  rushRuns: number;
+};
+
+export function defaultPuzzleStats(): PuzzleStats {
+  return { streak: 0, best: 0, lastDaily: '', solved: 0, days: {}, recent: [], rushBest: 0, rushRuns: 0 };
+}
 
 const GUEST_KEY = 'cathedral_mate_profile_v1';
 
@@ -78,13 +113,43 @@ export function defaultProfile(): Profile {
       evalBar: false,
       animSpeed: 'cinematic',
       gfx: 'high',
-      atmosphere: true
+      atmosphere: true,
+      music: true,
+      musicVolume: 0.5,
+      venue: 'cathedral',
+      sound3d: true,
+      lang: 'tr'
     },
     story: {},
     achievements: {},
     feats: { mates: 0 },
     showcase: [],
+    puzzles: defaultPuzzleStats(),
     updatedAt: 0
+  };
+}
+
+function normalizePuzzles(p: Partial<PuzzleStats> | undefined): PuzzleStats {
+  const d = defaultPuzzleStats();
+  if (!p || typeof p !== 'object') return d;
+  const days: PuzzleStats['days'] = {};
+  if (p.days && typeof p.days === 'object') {
+    // en fazla son 120 gün saklanır
+    const keys = Object.keys(p.days).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-120);
+    for (const k of keys) {
+      const v = (p.days as Record<string, string>)[k];
+      if (v === 'clean' || v === 'solved' || v === 'revealed') days[k] = v;
+    }
+  }
+  return {
+    streak: Math.max(0, Number(p.streak) || 0),
+    best: Math.max(0, Number(p.best) || 0),
+    lastDaily: typeof p.lastDaily === 'string' ? p.lastDaily : '',
+    solved: Math.max(0, Number(p.solved) || 0),
+    days,
+    recent: Array.isArray(p.recent) ? p.recent.filter((x) => typeof x === 'string').slice(-40) : [],
+    rushBest: Math.max(0, Number(p.rushBest) || 0),
+    rushRuns: Math.max(0, Number(p.rushRuns) || 0)
   };
 }
 
@@ -99,12 +164,18 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
   if (!['cinematic', 'fast', 'instant'].includes(settings.animSpeed)) settings.animSpeed = 'cinematic';
   if (!['high', 'medium', 'low'].includes(settings.gfx)) settings.gfx = 'high';
   settings.cinematic = settings.animSpeed === 'cinematic';
+  if (typeof settings.music !== 'boolean') settings.music = true;
+  if (!['cathedral', 'ice', 'obsidian'].includes(settings.venue)) settings.venue = 'cathedral';
+  if (settings.lang !== 'en') settings.lang = 'tr';
+  if (typeof settings.sound3d !== 'boolean') settings.sound3d = true;
+  if (typeof settings.musicVolume !== 'number' || !(settings.musicVolume >= 0 && settings.musicVolume <= 1)) settings.musicVolume = 0.5;
   return {
     ...base,
     ...parsed,
     settings,
     achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
     feats: { mates: Number(parsed.feats?.mates) || 0 },
+    puzzles: normalizePuzzles(parsed.puzzles),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
