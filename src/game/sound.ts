@@ -301,3 +301,6 @@ function playInner(c: AudioContext, t: number, kind: Sfx) {
       break;
   }
 }
+
+/** Taşın sütununa göre stereo konum (kamera oyuncunun arkasında; siyahta ters) */
+export const panFor = (col: number, pc: 'w' | 'b') => ((col - 3.5) / 3.5) * 0.75 * (pc === 'b' ? -1 : 1);

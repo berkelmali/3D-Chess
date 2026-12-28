@@ -1,5 +1,7 @@
 // Oyuncu profili: altın, Elo puanı, istatistikler, skinler, ayarlar (bilgisayarda yerel saklanır)
 
+import { normalizeVitray, type VitrayMap } from './vitray';
+
 export type Settings = {
   sound: boolean;
   cinematic: boolean;
@@ -16,6 +18,8 @@ export type Settings = {
   gfx: 'high' | 'medium' | 'low';
   /** Tepkisel katedral: şahta kızıl meşaleler, oyun sonunda sis */
   atmosphere: boolean;
+  /** Zafer töreni: maç kazanılınca kamera yeni vitraya uçar */
+  vitrayScene: boolean;
   /** Müzik ve tema ambiyansı */
   music: boolean;
   /** Müzik ses düzeyi (0–1), efektlerden ayrı */
@@ -56,6 +60,8 @@ export type Profile = {
   puzzles: PuzzleStats;
   /** Katedral Mührü: en iyi sefer (zafer sayısı), biten sefer sayısı, kırılan mühür sayısı */
   seal?: { best: number; runs: number; done: number };
+  /** Zafer Vitrayları: pencere ("w0"…"w23") → maç, "new" → yer bekleyen */
+  vitray: VitrayMap;
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -114,6 +120,7 @@ export function defaultProfile(): Profile {
       animSpeed: 'cinematic',
       gfx: 'high',
       atmosphere: true,
+      vitrayScene: true,
       music: true,
       musicVolume: 0.5,
       venue: 'cathedral',
@@ -125,6 +132,7 @@ export function defaultProfile(): Profile {
     feats: { mates: 0 },
     showcase: [],
     puzzles: defaultPuzzleStats(),
+    vitray: {},
     updatedAt: 0
   };
 }
@@ -176,6 +184,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     achievements: parsed.achievements && typeof parsed.achievements === 'object' ? parsed.achievements : {},
     feats: { mates: Number(parsed.feats?.mates) || 0 },
     puzzles: normalizePuzzles(parsed.puzzles),
+    vitray: normalizeVitray(parsed.vitray),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},

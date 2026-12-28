@@ -1,5 +1,31 @@
 {
 "exact": {
+"Vitray Galerisi": "Stained Glass Gallery",
+"Zafer Vitrayı": "Victory Window",
+"Zafer töreni": "Victory ceremony",
+"Maç kazanınca kamera katedraldeki yeni vitrayına uçar": "After a win, the camera flies to your new window in the cathedral",
+"Geçmek için tıkla ya da bir tuşa bas": "Click or press any key to skip",
+"Bu zafer katedralin penceresine vitray olarak takıldı.": "This victory is now a stained glass window in the cathedral.",
+"Bütün pencereler dolu. Yeni vitrayının yerini Vitray Galerisi'nden seçebilirsin.": "All windows are full. Choose a place for your new window in the Stained Glass Gallery.",
+"Pencereler ilk zaferini bekliyor. Klasik satrançta bir botu, hikâye rakibini ya da online rakibini yen; maçının hamleleri burada vitraya dönüşsün.": "The windows are waiting for your first victory. Beat a bot, a story opponent or an online opponent in classic chess, and the moves of your game will turn into stained glass here.",
+"Yeni vitrayın takılacağı pencereyi seç.": "Choose the window for your new stained glass.",
+"Pencere seç": "Choose window",
+"Vitrayı değiştir": "Replace stained glass",
+"Sil ve değiştir": "Delete and replace",
+"Taşınacağı pencereyi seç. Dolu bir pencere seçersen iki vitray yer değiştirir.": "Choose where to move it. If that window is taken, the two swap places.",
+"Maçı İzle": "Watch Game",
+"Taşı": "Move",
+"Bu pencere boş.": "This window is empty.",
+"Gül pencere kendiliğinden dolmaz. En değerli zaferini buraya taşı.": "The rose window never fills by itself. Move your most prized victory here.",
+"Gül pencere": "Rose window",
+"Bekleyen vitray": "Waiting stained glass",
+"Duraklat": "Pause",
+"Oynat": "Play",
+"Sonraki hamle": "Next move",
+"Galeriye dön": "Back to gallery",
+"Vitray kaydediliyor": "Saving stained glass",
+"Vitray kaydedilemedi": "Stained glass could not be saved",
+"boş": "empty",
 "Vezir": "Queen",
 "Kale": "Rook",
 "Fil": "Bishop",
@@ -780,6 +806,42 @@
 "'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer, meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, Katedral Mührü seferi, üç mekân, 3D ses, temaya özel müzik, İngilizce arayüz, hesap sistemi ve online çok oyunculu mod (rastgele eşleşme, arkadaşlar, davet bağlantısı, izleyici ve maç tekrarı, hazır mesajlar, online Büyücü Düellosu) içerir. İnternetsiz ve API anahtarı olmadan çalışır.": "'s own 3D chess game, designed and built from scratch and set in a gothic cathedral. Pieces duel, torches react to the moves. It includes its own six-level chess engine, story mode, match analysis, a shop with themed skins, Wizard Duel with mana and spells, Chess960, King of the Altar, Atomic and Fog of War modes, achievements, the daily puzzle, Tactics Dungeon, Cathedral Seal runs, three venues, 3D sound, theme music, an English interface, accounts and online multiplayer (random matchmaking, friends, invite links, spectating and replays, quick chat, online Wizard Duel). It runs offline and without any API key."
 },
 "patterns": [
+[
+"{1} karşısında zafer",
+"Victory over {1}"
+],
+[
+"{1} zaferinin vitrayı yer bekliyor. Yer seçmezsen bir sonraki zaferin vitrayı onun yerini alır.",
+"The stained glass from your win over {1} is waiting for a window. If you don't choose one, your next victory takes its place."
+],
+[
+"Bu pencerede {1} zaferi var. Değiştirirsen o vitray kalıcı olarak silinir.",
+"This window holds your win over {1}. If you replace it, that stained glass is deleted for good."
+],
+[
+"{1}. pencere",
+"Window {1}"
+],
+[
+"{1}. pencere: {2}",
+"Window {1}: {2}"
+],
+[
+"Gül pencere: {1}",
+"Rose window: {1}"
+],
+[
+"{1} hamle",
+"{1} moves"
+],
+[
+"{1}/{2} pencere",
+"{1}/{2} windows"
+],
+[
+"{1}/{2} pencere • yeni vitray yer bekliyor",
+"{1}/{2} windows • new stained glass waiting"
+],
 [
 "Başarım açıldı: {1} (+{2} altın)",
 "Achievement unlocked: {1} (+{2} gold)"

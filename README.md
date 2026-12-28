@@ -28,6 +28,7 @@ Kısayollar: **F11** tam ekran, **H** arayüzü gizle, **F12** geliştirici kons
 - v2.2: Chess960, Sunak Hâkimiyeti (King of the Hill), Atomik ve Savaş Sisi modları; FEN/PGN'den başlama ve FEN kopyalama; açılış adları; ön hamle; 3D ipucu oku; parlak (!!) hamle; rütbeler; bot kişilikleri; Taktik Zindanı.
 - v2.3: rastgele eşleşme, arkadaş listesi ve davetler, davet bağlantısı (`cathedralmate://join/KOD`), izleyici modu ve maç tekrarı, hazır mesajlar, ping göstergesi, online geri alma isteği, online Büyücü Düellosu.
 - v2.4: Katedral Mührü sefer modu (rünlerle 6 maç), Buz Mabedi ve Obsidyen Mahzen mekânları, 3D ses, İngilizce arayüz.
+- v2.5: Zafer Vitrayları. Klasik satrançta kazanılan her maç, hamlelerinden üretilen bir vitray olarak katedralin penceresine takılır; Vitray Galerisi'nde 24 pencere gezilir, maç yeniden izlenir, vitray PNG olarak kaydedilir.
 - Hamle listesi (satranç notasyonu), alınan taşlar ve malzeme farkı, İpucu, Geri Al, Teslim Ol.
 - Altın ve puan (Elo): maç kazanınca altın gelir, ilk galibiyette ×2. İpucu / geri al kullanılırsa ödül yarıya iner.
 - Mağaza: 11 taş seti, 10 tahta, 4 tema paketi (Mısır, Viking, Japon, Maya). Misafirde ilerleme bilgisayarda, hesapta bulutta saklanır.
