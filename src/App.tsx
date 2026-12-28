@@ -27,7 +27,7 @@ import {
 } from './game/data';
 import { analyzeGame, createRunner, CLASS_INFO, fmtEval, winPercent, clampEval, isSacrifice, isBrilliant, type Analysis } from './game/analysis';
 import { boardThumbnail } from './game/themes.js';
-import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, isCloudUnread, setCloudUnread, resolveProfiles, type Profile } from './game/profile';
+import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, isCloudUnread, setCloudUnread, getCloudSeen, setCloudSeen, resolveProfiles, type Profile } from './game/profile';
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
@@ -347,7 +347,6 @@ export default function App() {
   const [account, setAccount] = useState<Account | null>(null);
   const accountRef = useRef<Account | null>(null);
   const profileKeyRef = useRef(profileKey(null));
-  const cloudSeenRef = useRef<number | null>(null); // bulutta en son görülen kaydın updatedAt değeri
   const syncChainRef = useRef<Promise<void>>(Promise.resolve());
   const syncTimerRef = useRef<number | null>(null);
   const registeringRef = useRef(false);
@@ -498,10 +497,8 @@ export default function App() {
     const sent = profileRef.current;
     setSync('saving');
     try {
-      const { profile: merged, cloudWon } = await mod.syncCloudProfile(acc.uid, sent, { fresh: isCloudUnread(acc.uid), seen: cloudSeenRef.current });
-      setCloudUnread(acc.uid, false);
+      const { profile: merged, cloudWon } = await mod.syncCloudProfile(acc.uid, sent, { fresh: isCloudUnread(acc.uid), seen: getCloudSeen(acc.uid) });
       if (accountRef.current?.uid !== acc.uid) return;
-      cloudSeenRef.current = merged.updatedAt;
       if (merged !== sent) {
         // Eşitleme sürerken yapılan değişiklik kaybolmasın
         const cur = profileRef.current;
@@ -511,6 +508,8 @@ export default function App() {
         profileRef.current = next;
         window.dispatchEvent(new CustomEvent('cm:profile-swapped'));
       }
+      setCloudSeen(acc.uid, merged.updatedAt);
+      setCloudUnread(acc.uid, false);
       setSync('saved');
       setLastSync(Date.now());
     } catch (e) {
@@ -569,7 +568,6 @@ export default function App() {
       setAccount(acc);
       const key = profileKey(acc.uid);
       profileKeyRef.current = key;
-      cloudSeenRef.current = null;
       const local = hasLocalProfile(key) ? loadProfile(key) : null;
       let base: Profile;
       if (importGuest) {
@@ -596,7 +594,6 @@ export default function App() {
     syncTimerRef.current = null;
     accountRef.current = null;
     setAccount(null);
-    cloudSeenRef.current = null;
     profileKeyRef.current = profileKey(null);
     const g = loadProfile();
     setProfile(g);
