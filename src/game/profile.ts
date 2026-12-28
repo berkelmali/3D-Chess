@@ -185,6 +185,69 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
   } as Profile;
 }
 
+/**
+ * Bu cihazın kaydı ile buluttaki kayıttan hangisinin geçerli olduğunu seçer.
+ * fresh: bu cihaz bulutu henüz hiç okumadı, yerel kayıt boş başladı; saati yeni olsa da bulut kazanır.
+ * seen: bu cihazın bulutla en son eşitlediği updatedAt. Bulut değişmediyse yerel kayıt, yerel değişmediyse bulut
+ * olduğu gibi geçerlidir; yalnızca ikisi de değiştiyse birleştirilir (yoksa silinenler geri gelirdi).
+ */
+export function resolveProfiles(local: Profile, cloud: Profile | null, o: { fresh?: boolean; seen?: number | null } = {}): { profile: Profile; cloudWon: boolean } {
+  if (!cloud) return { profile: local, cloudWon: false };
+  if (!o.fresh) {
+    if (cloud.updatedAt === o.seen) return { profile: local, cloudWon: false };
+    if (local.updatedAt === o.seen || local.updatedAt === cloud.updatedAt) return { profile: cloud, cloudWon: true };
+  }
+  const cloudWon = Boolean(o.fresh) || cloud.updatedAt >= local.updatedAt;
+  const [win, other] = cloudWon ? [cloud, local] : [local, cloud];
+  return { profile: mergeProfiles(win, other), cloudWon };
+}
+
+/** Altın, puan ve ayarlar geçerli kayıttan gelir; iki cihazda ayrı ayrı kazanılıp biriken şeyler birleşir */
+function mergeProfiles(win: Profile, other: Profile): Profile {
+  const story = { ...other.story };
+  for (const k of Object.keys(win.story)) story[k] = Math.max(story[k] || 0, win.story[k]);
+  return {
+    ...win,
+    ownedPieces: [...new Set([...win.ownedPieces, ...other.ownedPieces])],
+    ownedBoards: [...new Set([...win.ownedBoards, ...other.ownedBoards])],
+    achievements: { ...other.achievements, ...win.achievements },
+    story,
+    // İçerik değişti: öteki cihaz bunu kendi yazdığı kayıt sanmasın
+    updatedAt: Math.max(win.updatedAt, other.updatedAt) + 1
+  };
+}
+
+const freshKey = (uid: string) => `cm_cloud_fresh_${uid}`;
+/** Hesap bu cihazda ilk kez açıldı ve bulut henüz okunamadı mı (uygulama kapanıp açılsa da hatırlanır) */
+export function isCloudUnread(uid: string) {
+  try {
+    return localStorage.getItem(freshKey(uid)) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+export function setCloudUnread(uid: string, v: boolean) {
+  try {
+    if (v) localStorage.setItem(freshKey(uid), '1');
+    else localStorage.removeItem(freshKey(uid));
+  } catch (e) {}
+}
+
+const seenKey = (uid: string) => `cm_cloud_seen_${uid}`;
+/** Bu cihazın bulutla en son eşitlediği kaydın updatedAt değeri */
+export function getCloudSeen(uid: string): number | null {
+  try {
+    return Number(localStorage.getItem(seenKey(uid))) || null;
+  } catch (e) {
+    return null;
+  }
+}
+export function setCloudSeen(uid: string, updatedAt: number) {
+  try {
+    localStorage.setItem(seenKey(uid), String(updatedAt));
+  } catch (e) {}
+}
+
 export function hasLocalProfile(key = GUEST_KEY) {
   try {
     return localStorage.getItem(key) != null;

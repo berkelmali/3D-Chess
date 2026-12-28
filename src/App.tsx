@@ -27,7 +27,7 @@ import {
 } from './game/data';
 import { analyzeGame, createRunner, CLASS_INFO, fmtEval, winPercent, clampEval, isSacrifice, isBrilliant, type Analysis } from './game/analysis';
 import { boardThumbnail } from './game/themes.js';
-import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, type Profile } from './game/profile';
+import { loadProfile, saveProfile, eloDelta, defaultProfile, profileKey, hasLocalProfile, isCloudUnread, setCloudUnread, getCloudSeen, setCloudSeen, resolveProfiles, type Profile } from './game/profile';
 import type { Account } from './game/account';
 import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
@@ -35,7 +35,7 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -331,7 +331,7 @@ export default function App() {
   const [account, setAccount] = useState<Account | null>(null);
   const accountRef = useRef<Account | null>(null);
   const profileKeyRef = useRef(profileKey(null));
-  const cloudReadyRef = useRef<string | null>(null); // bulutla karşılaştırması yapılmış hesap uid'i
+  const syncChainRef = useRef<Promise<void>>(Promise.resolve());
   const syncTimerRef = useRef<number | null>(null);
   const registeringRef = useRef(false);
   const [sync, setSync] = useState<SyncState>('idle');
@@ -468,55 +468,45 @@ export default function App() {
   // ---------------------------------------------------------------------------
   // Bulut eşitleme
   // ---------------------------------------------------------------------------
-  /** Hesabın bulut profilini yerel kopyayla karşılaştırır; yeni olan kazanır. */
-  const reconcileCloud = useCallback(async (acc: Account, local: Profile | null) => {
-    const mod = acctModRef.current;
-    if (!mod) return;
-    const key = profileKey(acc.uid);
-    setSync('saving');
-    try {
-      const cloud = await mod.loadCloudProfile(acc.uid);
-      if (accountRef.current?.uid !== acc.uid) return;
-      if (cloud && (!local || cloud.updatedAt >= local.updatedAt)) {
-        const p = { ...cloud, name: accountRef.current.username };
-        saveProfile(p, key);
-        setProfile(p);
-        profileRef.current = p;
-        window.dispatchEvent(new CustomEvent('cm:profile-swapped'));
-      } else {
-        await mod.saveCloudProfile(acc.uid, profileRef.current);
-      }
-      cloudReadyRef.current = acc.uid;
-      setSync('saved');
-      setLastSync(Date.now());
-    } catch (e) {
-      if (accountRef.current?.uid === acc.uid) setSync('error');
-    }
-  }, []);
-
-  const cloudSaveNow = useCallback(async () => {
-    if (syncTimerRef.current) {
-      window.clearTimeout(syncTimerRef.current);
-      syncTimerRef.current = null;
-    }
+  /** Profili bulutla eşitler. Bulut okunamadan üzerine yazılmaz; araya başka cihaz girdiyse kayıtlar birleşir. */
+  const syncCloud = useCallback(async () => {
     const acc = accountRef.current;
     const mod = acctModRef.current;
     if (!acc || !mod) return;
-    // Bulut henüz okunamadıysa (ör. çevrimdışı açılış) üstüne yazmadan önce karşılaştır
-    if (cloudReadyRef.current !== acc.uid) return reconcileCloud(acc, profileRef.current);
+    const sent = profileRef.current;
     setSync('saving');
     try {
-      await mod.saveCloudProfile(acc.uid, profileRef.current);
+      const { profile: merged, cloudWon } = await mod.syncCloudProfile(acc.uid, sent, { fresh: isCloudUnread(acc.uid), seen: getCloudSeen(acc.uid) });
       if (accountRef.current?.uid !== acc.uid) return;
+      if (merged !== sent) {
+        // Eşitleme sürerken yapılan değişiklik kaybolmasın
+        const cur = profileRef.current;
+        const next = { ...(cur === sent ? merged : resolveProfiles(cur, merged, { fresh: cloudWon }).profile), name: accountRef.current.username };
+        saveProfile(next, profileKey(acc.uid));
+        setProfile(next);
+        profileRef.current = next;
+        window.dispatchEvent(new CustomEvent('cm:profile-swapped'));
+      }
+      setCloudSeen(acc.uid, merged.updatedAt);
+      setCloudUnread(acc.uid, false);
       setSync('saved');
       setLastSync(Date.now());
     } catch (e) {
       if (accountRef.current?.uid !== acc.uid) return;
       setSync('error');
       // bağlantı gelince tekrar dene
-      syncTimerRef.current = window.setTimeout(() => cloudSaveNow(), 30000);
+      if (!syncTimerRef.current) syncTimerRef.current = window.setTimeout(() => cloudSaveNow(), 30000);
     }
-  }, [reconcileCloud]);
+  }, []);
+
+  /** Eşitlemeler sırayla yürür */
+  const cloudSaveNow = useCallback(() => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    return (syncChainRef.current = syncChainRef.current.then(syncCloud));
+  }, [syncCloud]);
 
   const scheduleCloudSave = useCallback(() => {
     if (!accountRef.current) return;
@@ -557,7 +547,6 @@ export default function App() {
       setAccount(acc);
       const key = profileKey(acc.uid);
       profileKeyRef.current = key;
-      cloudReadyRef.current = null;
       const local = hasLocalProfile(key) ? loadProfile(key) : null;
       let base: Profile;
       if (importGuest) {
@@ -572,15 +561,10 @@ export default function App() {
       setProfile(base);
       profileRef.current = base;
       applyEquipped(base);
-      if (importGuest) {
-        // yeni hesap: bulutta profil yok, doğrudan yükle
-        cloudReadyRef.current = acc.uid;
-        cloudSaveNow();
-      } else {
-        reconcileCloud(acc, local);
-      }
+      if (!local && !importGuest) setCloudUnread(acc.uid, true);
+      cloudSaveNow();
     },
-    [applyEquipped, cloudSaveNow, reconcileCloud]
+    [applyEquipped, cloudSaveNow]
   );
 
   /** Çıkış yapıldığında misafir profiline döner */
@@ -589,7 +573,6 @@ export default function App() {
     syncTimerRef.current = null;
     accountRef.current = null;
     setAccount(null);
-    cloudReadyRef.current = null;
     profileKeyRef.current = profileKey(null);
     const g = loadProfile();
     setProfile(g);
