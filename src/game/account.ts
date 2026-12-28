@@ -16,9 +16,9 @@ import {
   signOut,
   type User
 } from 'firebase/auth';
-import { ref, get, set, remove } from 'firebase/database';
+import { ref, get, set, remove, onValue, runTransaction } from 'firebase/database';
 import { fbAuth, fbDb, withTimeout } from './firebase';
-import { normalizeProfile, type Profile } from './profile';
+import { normalizeProfile, resolveProfiles, type Profile } from './profile';
 
 export type Account = {
   uid: string;
@@ -233,18 +233,37 @@ export async function changePassword(current: string, next: string) {
 }
 
 export async function logout() {
+  warm?.stop();
+  warm = null;
   await signOut(fbAuth());
 }
 
 // ---------------------------------------------------------------------------
 // Bulut profili
 // ---------------------------------------------------------------------------
-export async function loadCloudProfile(uid: string): Promise<Profile | null> {
-  const snap = await withTimeout(get(ref(fbDb(), `users/${uid}/profile`)), 12000);
-  return snap.exists() ? normalizeProfile(snap.val()) : null;
+let warm: { uid: string; stop: () => void } | null = null;
+/** Buluttaki profili dinler: kayıt tek istekte, pencere kapanırken de tamamlanabilsin */
+function keepWarm(uid: string) {
+  if (warm?.uid === uid) return;
+  warm?.stop();
+  warm = { uid, stop: onValue(ref(fbDb(), `users/${uid}/profile`), () => {}, () => (warm = null)) };
 }
 
-export async function saveCloudProfile(uid: string, p: Profile) {
-  // Firebase boş nesne/dizi saklamaz; normalizeProfile okurken tamamlar
-  await withTimeout(set(ref(fbDb(), `users/${uid}/profile`), JSON.parse(JSON.stringify(p))), 15000);
+/** Profili buluta yazar. Buluttaki kayıt aynı işlemde okunur; okunamadan üzerine yazılmaz. */
+export async function syncCloudProfile(uid: string, local: Profile, o: { fresh: boolean; seen: number | null }) {
+  keepWarm(uid);
+  let out = { profile: local, cloudWon: false };
+  await withTimeout(
+    runTransaction(
+      ref(fbDb(), `users/${uid}/profile`),
+      (cur) => {
+        out = resolveProfiles(local, cur ? normalizeProfile(cur) : null, o);
+        // Firebase boş nesne/dizi saklamaz; normalizeProfile okurken tamamlar
+        return JSON.parse(JSON.stringify({ ...out.profile, name: local.name }));
+      },
+      { applyLocally: false }
+    ),
+    15000
+  );
+  return out;
 }
