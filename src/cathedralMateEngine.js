@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList, gameStatus, atomicBlast, chess960BackRank } from './game/chessAI.js';
+import { createVitrayWindows } from './game/vitrayWindows.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
 /** @type {any} */
@@ -1208,6 +1209,9 @@ export function initCathedralMate() {
       return setFloorStoneLook(0);
     }
 
+    // Zafer Vitrayları: katedral yüklenince pencerelere takılır
+    let vitrayWindows = null;
+
     async function loadAllAssets() {
       const loaderBar = document.getElementById('loader-bar');
       const loaderText = document.getElementById('loader-text');
@@ -1431,6 +1435,11 @@ export function initCathedralMate() {
             setWallStoneLook(0);
             setFloorStoneLook(0);
             scene.add(cathedralRoot);
+            const glassMeshes = [];
+            cathedralRoot.traverse((o) => {
+              if (o.isMesh && o.name.includes('Glass')) glassMeshes.push(o);
+            });
+            vitrayWindows = createVitrayWindows(scene, glassMeshes);
 
             bumpProgress('Cathedral Architecture Loaded...');
             resolve();
@@ -6151,8 +6160,10 @@ export function initCathedralMate() {
     }
 
     window.cathedralMate.enterMenu = (kind = 'menu') => {
+      camera.clearViewOffset();
       aiRequestSeq++;
       onlineMode = false;
+      spectatorMode = false;
       stopPuzzle();
       const wasVariantBoard = variant === 'chess960';
       cancelPremove();
@@ -6182,6 +6193,7 @@ export function initCathedralMate() {
     };
 
     window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false, duel = false, variant: v = 'standard', variant960: n960 = null, style = null, spectator = false } = {}) => {
+      camera.clearViewOffset();
       botLevel = level;
       botStyle = style && typeof style === 'object' ? style : null;
       customStart = false;
@@ -6236,6 +6248,7 @@ export function initCathedralMate() {
       const next = q === 'medium' || q === 'low' ? q : 'high';
       if (next === graphicsQuality) return;
       graphicsQuality = next;
+      if (vitrayWindows) vitrayWindows.setQuality(next);
       // Yüksek: tam çözünürlük + yumuşak gölge. Orta: en fazla 1x çözünürlük + daha ucuz (sert kenarlı) gölge
       // filtresi, böylece 1x ekranlarda da fark eder. Düşük: %75 çözünürlük, gölge yok.
       const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? Math.min(window.devicePixelRatio, 1) : 0.75;
@@ -6258,6 +6271,26 @@ export function initCathedralMate() {
     window.cathedralMate.setAtmosphere = (v) => {
       atmosphereEnabled = Boolean(v);
     };
+
+    // Zafer Vitrayları: profildeki maçları pencerelere tak, kamerayı pencereye ya da tahtaya çevir
+    window.cathedralMate.setVitrays = (map) => vitrayWindows?.set(map);
+    window.cathedralMate.revealVitray = (key, seconds = 3.4) => Boolean(vitrayWindows?.reveal(key, seconds));
+    window.cathedralMate.finishVitray = () => vitrayWindows?.finishReveal();
+    // right/bottom: ekranın arayüzle kaplı kısmı (px); pencere kalan boş alana ortalanır
+    window.cathedralMate.focusVitray = (key, seconds = 1.4, right = 0, bottom = 0) => {
+      const W = window.innerWidth, H = window.innerHeight;
+      const pose = vitrayWindows?.pose(key, camera, 1 - right / W, 1 - bottom / H);
+      if (!pose) return false;
+      camera.setViewOffset(W, H, right / 2, bottom / 2, W, H);
+      orbitControls.autoRotate = false;
+      smoothCameraTo(pose.pos, pose.target, seconds);
+      return true;
+    };
+    window.cathedralMate.focusBoard = () => {
+      camera.clearViewOffset();
+      setCameraForSide(playerColor);
+    };
+    window.cathedralMate.getVitrayState = () => (vitrayWindows ? vitrayWindows.state() : null);
 
     window.cathedralMate.resign = () => {
       if (!gameActive || gameOver) return false;
@@ -6849,6 +6882,7 @@ export function initCathedralMate() {
         l.color.copy(v ? col(v.windows[0]) : o.windows[i][0]);
         l.intensity = v ? o.windows[i][1] * v.windows[1] : o.windows[i][1];
       });
+      if (vitrayWindows) vitrayWindows.setTint(v ? col(v.windows[0]) : null);
       northWinLight.color.copy(v ? col(v.north) : o.north);
       southWinLight.color.copy(v ? col(v.south) : o.south);
       brazierLights.forEach((l, i) => {
@@ -6900,6 +6934,7 @@ export function initCathedralMate() {
       updateHintArrow(dt);
       updateRuneBursts(dt);
       updateVenueParticles(dt);
+      if (vitrayWindows) vitrayWindows.update(dt);
       if (checkMarker.visible) {
         const pulse = 0.5 + 0.5 * Math.sin(elapsedTotal * 6.5);
         checkMarker.scale.setScalar(1 + pulse * 0.12);

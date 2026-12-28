@@ -33,9 +33,11 @@ import { AuthScreen, AccountScreen, type SyncState } from './AuthScreens';
 import { BerkSeal, AUTHOR } from './Seal';
 import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, puzzleAchievements, newOnes, grant, type Achievement } from './game/achievements';
 import { AchievementBadge } from './Badge';
+import { VitrayGallery } from './VitrayGallery';
+import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.4.2';
+const APP_VERSION = '2.5.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -137,9 +139,7 @@ import {
   type SealRun,
   type RuneId
 } from './game/seal';
-import { play, setSoundEnabled, setVolume, setSpatialSound, startCrackle, stopCrackle } from './game/sound';
-// Taşın tahtadaki sütununa göre stereo konum (kamera oyuncunun arkasında; siyahta ters)
-const panFor = (col: number, pc: 'w' | 'b') => ((col - 3.5) / 3.5) * 0.75 * (pc === 'b' ? -1 : 1);
+import { panFor, play, setSoundEnabled, setVolume, setSpatialSound, startCrackle, stopCrackle } from './game/sound';
 import {
   dailyPuzzle,
   practicePuzzle,
@@ -163,7 +163,7 @@ import {
 } from './game/puzzles';
 import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray';
 
 type SpellId = 'freeze' | 'shield' | 'revive';
 type DuelState = {
@@ -212,6 +212,8 @@ type GameResult = {
   assisted: boolean;
   /** Bu maçta açılan başarımlar */
   achievements?: Achievement[];
+  /** Bu zaferin vitrayının takıldığı pencere */
+  vitray?: string;
 };
 
 type OnlineModule = typeof import('./game/online');
@@ -301,12 +303,22 @@ type CathedralMateApi = {
   setGraphicsQuality?: (q: string) => void;
   setAtmosphere?: (v: boolean) => void;
   setVenue?: (id: string) => string;
+  setVitrays?: (map: Profile['vitray']) => void;
+  revealVitray?: (key: string, seconds?: number) => boolean;
+  finishVitray?: () => void;
+  focusVitray?: (key: string, seconds?: number, right?: number, bottom?: number) => boolean;
+  getVitrayState?: () => { revealing: string | null } | null;
+  focusBoard?: () => void;
 };
 
 /** Şah matta sonuç penceresi, şahın devrilme sahnesi bitince açılır; hızlı modlarda daha erken */
 function mateDelay(mode: string) {
   return mode === 'instant' ? 1200 : mode === 'fast' ? 2600 : 5200;
 }
+
+/** Zafer töreni (ms): son cam yandıktan sonraki bakma süresi ve en uzun toplam süre */
+const CEREMONY_HOLD_MS = 2000;
+const CEREMONY_MAX_MS = 14000;
 
 function api(): CathedralMateApi {
   return ((window as unknown as { cathedralMate?: CathedralMateApi }).cathedralMate || {}) as CathedralMateApi;
@@ -406,6 +418,8 @@ export default function App() {
   // Zafer kartı
   const [cardOpen, setCardOpen] = useState(false);
   const cardCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Zafer töreni: yeni vitray pencereye takılırken; bitince (ya da geçilince) sonuç penceresi açılır
+  const [ceremony, setCeremony] = useState<{ opp: string; finish: () => void } | null>(null);
   const gameIdRef = useRef(0);
   const resultHandledRef = useRef(-1);
   const botRef = useRef(bot);
@@ -883,8 +897,15 @@ export default function App() {
           .concat(sealDone ? ['seal-run'] : [])
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
+      // Zafer Vitrayı: standart satrançta kazanılan maç katedralin penceresine takılır
+      let vitray: { map: Profile['vitray']; key: string } | null = null;
+      if (outcome === 'win' && modeOnRef.current === 'classic' && !custom && !seal && (d.ply >= 6 || mateWin)) {
+        const entry: VitrayEntry = { m: historyToUci(api().getHistory?.().positions || []), c: pc, o: b.name, e: online ? 0 : b.elo, r: d.reason, t: Date.now() };
+        if (replayGame(entry)) vitray = addVitray(p.vitray, entry);
+      }
       updateProfile((prev) => grant({
         ...prev,
+        vitray: vitray ? vitray.map : prev.vitray,
         feats: { mates: (prev.feats?.mates || 0) + (mateWin ? 1 : 0) },
         gold: prev.gold + gold + storyBonus,
         story: storyProgress ? { ...(prev.story || {}), [storyProgress[0]]: storyProgress[1] } : prev.story || {},
@@ -916,15 +937,44 @@ export default function App() {
         newRating,
         firstWin: firstWin && !online,
         assisted,
-        achievements: earned
+        achievements: earned,
+        vitray: vitray?.key
       });
       const delay = d.reason === 'checkmate' ? mateDelay(profileRef.current.settings.animSpeed) : d.reason === 'resign' ? 200 : 900;
       const gid = gameIdRef.current;
-      window.setTimeout(() => {
+      const openResult = () => {
         if (gameIdRef.current !== gid) return;
         setShowResult(true);
         play(outcome === 'win' ? 'win' : outcome === 'loss' ? 'lose' : 'draw');
         if (gold > 0) window.setTimeout(() => play('coin'), 700);
+      };
+      window.setTimeout(() => {
+        if (gameIdRef.current !== gid) return;
+        const st = profileRef.current.settings;
+        const calm = st.animSpeed === 'instant' || st.vitrayScene === false || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!vitray || calm || !api().focusVitray?.(vitray.key, 1.8, 0, window.innerHeight * 0.2)) return openResult();
+        api().revealVitray?.(vitray.key, 4);
+        play('promote');
+        let over = false;
+        const finish = () => {
+          if (over) return;
+          over = true;
+          window.clearInterval(watch);
+          if (gameIdRef.current !== gid) return;
+          api().finishVitray?.();
+          api().focusBoard?.();
+          setCeremony(null);
+          openResult();
+        };
+        setCeremony({ opp: b.name, finish });
+        // Süreyi saat değil motor belirler: yavaş cihazda kamera varmadan tören bitmesin
+        const t0 = performance.now();
+        let doneAt = 0;
+        const watch = window.setInterval(() => {
+          const now = performance.now();
+          if (!doneAt && !api().getVitrayState?.()?.revealing) doneAt = now;
+          if ((doneAt && now - doneAt > CEREMONY_HOLD_MS) || now - t0 > CEREMONY_MAX_MS) finish();
+        }, 150);
       }, delay);
     };
     window.addEventListener('cm:ready', onReady);
@@ -950,6 +1000,23 @@ export default function App() {
       window.removeEventListener('cm:gameover', onGameOver);
     };
   }, [applyEquipped, updateProfile, showToast]);
+
+  // Zafer töreni herhangi bir tuşla geçilir
+  useEffect(() => {
+    if (!ceremony) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      ceremony.finish();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [ceremony]);
+
+  // Vitrayları pencerelere tak
+  useEffect(() => {
+    if (engineReady) api().setVitrays?.(profile.vitray);
+  }, [engineReady, profile.vitray]);
 
   // Altın sayacı animasyonu
   useEffect(() => {
@@ -1302,6 +1369,7 @@ export default function App() {
     }
     cleanupOnline();
     setMpView('home');
+    setCeremony(null);
     setShowResult(false);
     setResult(null);
     setCheck(null);
@@ -1394,6 +1462,7 @@ export default function App() {
     setMoves([]);
     lostQueenRef.current = false;
     setCardOpen(false);
+    setCeremony(null);
     setCheck(null);
     setResult(null);
     setShowResult(false);
@@ -2707,6 +2776,12 @@ export default function App() {
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
             </button>
+            <button className="menu-btn story" id="btn-menu-vitray" onClick={() => openScreen('vitray')}>
+              <span className="menu-btn-icon">❖</span> Vitray Galerisi
+              <span className="menu-btn-sub">
+                {`${Object.keys(profile.vitray).filter((k) => !isPending(k)).length}/${VITRAY_SLOTS} pencere${profile.vitray[PENDING_KEY] ? ' • yeni vitray yer bekliyor' : ''}`}
+              </span>
+            </button>
             <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
               <span className="menu-btn-icon">◆</span> Mağaza
               <span className="menu-btn-sub">Taş ve tahta skinleri</span>
@@ -3445,6 +3520,18 @@ export default function App() {
             </label>
             <label className="toggle-row">
               <span>
+                Zafer töreni
+                <small>Maç kazanınca kamera katedraldeki yeni vitrayına uçar</small>
+              </span>
+              <input
+                type="checkbox"
+                id="set-vitray-scene"
+                checked={profile.settings.vitrayScene !== false}
+                onChange={(e) => setSetting('vitrayScene', e.target.checked)}
+              />
+            </label>
+            <label className="toggle-row">
+              <span>
                 Tahta koordinatları
                 <small>Kenarlarda a–h ve 1–8 harf/rakamları</small>
               </span>
@@ -3707,6 +3794,19 @@ export default function App() {
         </div>
       )}
 
+      {/* VİTRAY GALERİSİ */}
+      {screen === 'vitray' && (
+        <VitrayGallery
+          map={profile.vitray}
+          lang={profile.settings.lang}
+          reasonText={REASON_TEXT}
+          api={api}
+          onMove={(from, to) => updateProfile((prev) => ({ ...prev, vitray: moveVitray(prev.vitray, from, to) }))}
+          onBack={goMenu}
+          showToast={showToast}
+        />
+      )}
+
       {/* ÇOK OYUNCULU (ONLINE, ODA KODU) */}
       {screen === 'multiplayer' && (
         <div className="page narrow">
@@ -3910,7 +4010,7 @@ export default function App() {
       )}
 
       {/* OYUN İÇİ ARAYÜZ: motor bu öğeleri kimlikleriyle bulduğu için hep sayfada durur */}
-      <div className={`game-hud ${screen === 'game' || screen === 'puzzle' ? 'visible' : ''}`}>
+      <div className={`game-hud ${(screen === 'game' || screen === 'puzzle') && !ceremony ? 'visible' : ''}`}>
         <button
           type="button"
           className="hud-btn mobile-only-restore-ui"
@@ -4434,6 +4534,13 @@ export default function App() {
               {result.assisted && result.outcome !== 'loss' && (
                 <div className="result-note muted">İpucu veya geri al kullanıldığı için ödül yarıya indi.</div>
               )}
+              {result.vitray && (
+                <div className="result-note" id="vitray-note">
+                  {result.vitray === PENDING_KEY
+                    ? 'Bütün pencereler dolu. Yeni vitrayının yerini Vitray Galerisi\'nden seçebilirsin.'
+                    : 'Bu zafer katedralin penceresine vitray olarak takıldı.'}
+                </div>
+              )}
               {!twoSided && result.outcome === 'win' && (
                 <button className="analyze-btn card-btn" id="btn-victory-card" onClick={() => setCardOpen(true)}>
                   <span>🏆</span> Zafer Kartı
@@ -4683,6 +4790,14 @@ export default function App() {
           </button>
         )}
       </div>
+
+      {ceremony && (
+        <button className="vitray-ceremony" id="vitray-ceremony" onClick={ceremony.finish}>
+          <span className="vitray-ceremony-title">Zafer Vitrayı</span>
+          <span>{`${ceremony.opp} karşısında zafer`}</span>
+          <small>Geçmek için tıkla ya da bir tuşa bas</small>
+        </button>
+      )}
 
       {toast && <div className="toast">{toast}</div>}
       {invites.length > 0 && screen !== 'auth' && (

@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v2.4.2 (28 Aralık 2026)
+Son güncelleme: v2.5.0 (28 Aralık 2026)
 
 ---
 
@@ -84,6 +84,9 @@ Son güncelleme: v2.4.2 (28 Aralık 2026)
 - **+** Başarımlar: 14 başarım, altın ödüllü; her birinin bronz, gümüş, altın veya efsane rozeti var. Profilde 3 rozetlik vitrin, ana menüde ve zafer kartında görünür. (v1.8)
 - **+** Berk Elmalı mühürlü, paylaşılabilir zafer kartı: PNG kaydet veya panoya kopyala (v1.8)
 - **+** Büyücü rütbeleri: Çırak, Kâhin, Şövalye, Katedral Muhafızı, Başbüyücü (puana göre; üst barda, menüde ve profilde) (v2.2)
+- **+** Zafer Vitrayları: klasik satrançta kazanılan maçın hamleleri katedralin penceresinde vitraya dönüşür (kenardaki her cam bir hamle, içteki kesikler kilit hamleler, madalyon bitiren taş). Zafer töreni, 24 pencereli Vitray Galerisi, maçı yeniden izleme, PNG kaydetme. Tören ayarlardan kapatılır. (v2.5)
+- Kırık Cam: kendi maçlarındaki büyük hatalar kırık cam olur, doğru hamleyi bulunca cam onarılır. **Sıradaki sürüm.** Önce motorun "doğru hamle" cevabının güvenilirliği ölçülmeli.
+- Diğer fikirler: Katedral Sineması (maçın kısa filmi), Ölümsüz Maçlar (ünlü maçları oynama), Günün Seferi (herkese aynı günlük sefer), Ordu Kurma, El ve Akıl (iki kişi bir taraf), Ayna Rakip (kendi tarzında oynayan bot).
 
 ## 7. Online
 

@@ -2857,3 +2857,35 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .seal-runes-all ul { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 0.88rem; }
 .center { text-align: center; }
 @media (max-width: 700px) { .seal-offer { grid-template-columns: 1fr; } }
+
+/* ---------- Zafer Vitrayları (v2.5) ---------- */
+.vitray-gallery { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); z-index: 20; padding: 76px 24px 26px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; background: linear-gradient(270deg, rgba(4, 5, 9, 0.94) 72%, rgba(4, 5, 9, 0.7) 100%); animation: fadeIn 0.35s ease; }
+.vitray-gallery .page-header { margin-bottom: 0; gap: 14px; }
+.vitray-gallery .back-btn { flex: none; white-space: nowrap; }
+.vitray-gallery .page-header h1 { font-size: 1.45rem; }
+.vitray-count { margin-left: auto; color: var(--gold-bright); font-weight: 700; font-variant-numeric: tabular-nums; }
+.vitray-note { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); color: var(--text); line-height: 1.5; font-size: 0.92rem; }
+.vitray-note.pending { border-color: var(--gold); display: flex; flex-wrap: wrap; gap: 10px; }
+.vitray-note.pending p { flex: 1 1 100%; margin: 0; }
+.vitray-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.vitray-slot { position: relative; padding: 3px; border: 2px solid transparent; border-radius: 8px; background: rgba(255, 255, 255, 0.05); aspect-ratio: 1 / 1.75; display: grid; place-items: center; transition: border-color 0.15s, background 0.15s; }
+.vitray-slot canvas { display: block; min-width: 0; max-width: 100%; max-height: 100%; }
+.vitray-slot.empty::after { content: ''; width: 72%; height: 84%; border: 1px dashed rgba(255, 255, 255, 0.35); border-radius: 50% 50% 4px 4px / 40% 40% 4px 4px; }
+.vitray-slot.rose { grid-column: span 2; grid-row: span 1; aspect-ratio: auto; }
+.vitray-slot.rose.empty::after { width: auto; height: 84%; aspect-ratio: 1; border-radius: 50%; }
+.vitray-slot:hover { background: rgba(255, 255, 255, 0.12); }
+.vitray-slot[aria-pressed='true'] { border-color: var(--gold-bright); }
+.vitray-slot.moving { border-style: dashed; border-color: var(--gold-bright); }
+.vitray-slot:focus-visible, .vitray-gallery button:focus-visible, .vitray-replay button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.vitray-detail h2 { margin: 0 0 4px; font-family: Georgia, serif; font-size: 1.2rem; color: var(--gold-bright); }
+.vitray-detail p { margin: 0; color: #c3c8d2; line-height: 1.5; }
+.vitray-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.vitray-actions .primary { grid-column: 1 / -1; }
+.vitray-gallery button:disabled, .vitray-replay button:disabled { opacity: 0.5; cursor: default; }
+.vitray-replay { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: calc(100vw - 32px); padding: 12px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
+.vitray-replay-title { font-weight: 700; }
+.vitray-replay-count { color: var(--gold-bright); font-variant-numeric: tabular-nums; }
+.vitray-ceremony { position: fixed; inset: 0; z-index: 30; border: 0; padding: 0 20px 7vh; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; background: linear-gradient(180deg, transparent 72%, rgba(4, 5, 9, 0.88) 100%); color: #fff; font-size: 1.1rem; animation: fadeIn 0.8s ease; }
+.vitray-ceremony-title { font-family: Georgia, serif; font-size: 2.1rem; color: var(--gold-bright); }
+.vitray-ceremony small { color: #c3c8d2; font-size: 0.95rem; margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .vitray-gallery, .vitray-ceremony { animation: none; } .vitray-slot { transition: none; } }
