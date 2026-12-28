@@ -1970,12 +1970,16 @@ export default function App() {
           const res = room.result;
           let lastPly = -1;
           let idle = 0;
+          let drawn = false;
           const check = () => {
             const g = api().getGameState?.();
             if (!g || onlineRef.current !== sess) return window.clearInterval(resultTimer);
-            // Oyuncuda hamle uygulanamıyorsa sonuç en çok 3 sn bekletilir (pencere gizliyken tahta durur, sayılmaz)
-            idle = g.animating || document.hidden || g.ply !== lastPly ? 0 : idle + 1;
+            // Oyuncuda hamle uygulanamıyorsa sonuç yaklaşık 3 sn sonra yine gösterilir. Tahta çizilmiyorken
+            // (pencere gizli ya da bilgisayar takılmış) hamle henüz oynanamadığı için süre işlemez.
+            idle = g.animating || !drawn || g.ply !== lastPly ? 0 : idle + 1;
             lastPly = g.ply;
+            drawn = false;
+            requestAnimationFrame(() => (drawn = true));
             if (g.gameOver || (g.ply >= total && !g.animating) || (!spectator && idle >= 10)) {
               window.clearInterval(resultTimer);
               if (!g.gameOver) api().endGameRemote?.({ result: res.result, reason: res.reason });
