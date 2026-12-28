@@ -1958,31 +1958,33 @@ export default function App() {
         window.setTimeout(() => setChatBubbles((prev) => prev.filter((b) => b.id !== key)), 6000);
       })
     );
-    // izleyici: biten maçta tüm hamleler oynanınca sonuç gösterilir
-    let specResultTimer = 0;
-    sess.unsubs.push(() => window.clearInterval(specResultTimer));
+    // Sonuç son hamleden önce ulaşabilir: tüm hamleler tahtada oynanınca gösterilir
+    let resultTimer = 0;
+    sess.unsubs.push(() => window.clearInterval(resultTimer));
     sess.unsubs.push(
       mod.watchRoom(code, (room) => {
         if (!room || onlineRef.current !== sess) return;
         setSpecCount(Object.values(room.spectators || {}).filter(Boolean).length);
-        if (spectator) {
-          if (room.result && !specResultTimer) {
-            const total = Object.keys(room.moves || {}).length;
-            const res = room.result;
-            specResultTimer = window.setInterval(() => {
-              const g = api().getGameState?.();
-              if (!g || onlineRef.current !== sess) return window.clearInterval(specResultTimer);
-              if (g.gameOver || (g.ply >= total && !g.animating)) {
-                window.clearInterval(specResultTimer);
-                if (!g.gameOver) api().endGameRemote?.({ result: res.result, reason: res.reason });
-              }
-            }, 300);
-          }
-          return;
+        if (room.result && (spectator || room.result.by !== uid) && !resultTimer) {
+          const total = Object.keys(room.moves || {}).length;
+          const res = room.result;
+          let lastPly = -1;
+          let idle = 0;
+          const check = () => {
+            const g = api().getGameState?.();
+            if (!g || onlineRef.current !== sess) return window.clearInterval(resultTimer);
+            // Oyuncuda hamle uygulanamıyorsa sonuç en çok 3 sn bekletilir (pencere gizliyken tahta durur, sayılmaz)
+            idle = g.animating || document.hidden || g.ply !== lastPly ? 0 : idle + 1;
+            lastPly = g.ply;
+            if (g.gameOver || (g.ply >= total && !g.animating) || (!spectator && idle >= 10)) {
+              window.clearInterval(resultTimer);
+              if (!g.gameOver) api().endGameRemote?.({ result: res.result, reason: res.reason });
+            }
+          };
+          resultTimer = window.setInterval(check, 300);
+          check();
         }
-        if (room.result && room.result.by !== uid) {
-          api().endGameRemote?.({ result: room.result.result, reason: room.result.reason });
-        }
+        if (spectator) return;
         const oppUid = room.hostUid === uid ? room.guestUid : room.hostUid;
         // beraberlik teklifi
         setDrawOffer(room.offer && !room.result ? { mine: room.offer.by === uid, ply: room.offer.ply } : null);
