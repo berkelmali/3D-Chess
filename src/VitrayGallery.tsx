@@ -1,6 +1,8 @@
 // Vitray Galerisi: kazanılan maçların pencereleri; seçme, taşıma, maçı baştan izleme ve PNG kaydetme
 import { useEffect, useRef, useState } from 'react';
 import { AUTHOR } from './Seal';
+import { CrackList } from './CrackList';
+import type { Crack } from './game/cracks';
 import { translate } from './game/i18n';
 import { saveCard } from './game/victoryCard';
 import { play, panFor } from './game/sound';
@@ -39,6 +41,9 @@ function VitrayThumb({ entry, rose }: { entry: VitrayEntry; rose: boolean }) {
 
 export function VitrayGallery({
   map,
+  cracks,
+  startTab,
+  onSolveCrack,
   lang,
   reasonText,
   api,
@@ -47,6 +52,9 @@ export function VitrayGallery({
   showToast
 }: {
   map: VitrayMap;
+  cracks: Crack[];
+  startTab: 'wins' | 'cracks';
+  onSolveCrack: (k: Crack) => void;
   lang: 'tr' | 'en';
   reasonText: Record<string, string>;
   api: () => EngineApi;
@@ -58,6 +66,7 @@ export function VitrayGallery({
   const pending = map[PENDING_KEY];
   const newest = filled.reduce<string | null>((a, k) => (!a || map[k].t > map[a].t ? k : a), null);
   const [selected, setSelected] = useState<string>(newest || KEYS[0]);
+  const [tab, setTab] = useState(startTab);
   const [moving, setMoving] = useState<string | null>(null);
   const [overwrite, setOverwrite] = useState<string | null>(null);
   const [replay, setReplay] = useState<{ entry: VitrayEntry; ply: number; playing: boolean } | null>(null);
@@ -199,6 +208,18 @@ export function VitrayGallery({
           {filled.length}/{VITRAY_SLOTS}
         </span>
       </div>
+      <div className="vitray-tabs">
+        <button className="small-btn" id="tab-wins" aria-pressed={tab === 'wins'} onClick={() => setTab('wins')}>
+          Zaferler
+        </button>
+        <button className="small-btn" id="tab-cracks" aria-pressed={tab === 'cracks'} onClick={() => setTab('cracks')}>
+          {`Kırık Camlar (${cracks.filter((k) => !k.d).length})`}
+        </button>
+      </div>
+      {tab === 'cracks' ? (
+        <CrackList list={cracks} lang={lang} onSolve={onSolveCrack} />
+      ) : (
+        <>
       {!filled.length && !pending && (
         <p className="vitray-note" id="vitray-empty">
           Pencereler ilk zaferini bekliyor. Klasik satrançta bir botu, hikâye rakibini ya da online rakibini yen; maçının hamleleri burada vitraya dönüşsün.
@@ -276,6 +297,8 @@ export function VitrayGallery({
           <p>{selected === ROSE_KEY ? 'Gül pencere kendiliğinden dolmaz. En değerli zaferini buraya taşı.' : 'Bu pencere boş.'}</p>
         )}
       </div>
+        </>
+      )}
     </aside>
   );
 }

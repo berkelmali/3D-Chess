@@ -803,9 +803,59 @@
 "Online: rakip hamlesi uygulanamadı": "Online: opponent move could not be applied",
 "Siyah oynuyor": "Black to move",
 "Mod: ": "Mode: ",
-"'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer, meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, Katedral Mührü seferi, üç mekân, 3D ses, temaya özel müzik, İngilizce arayüz, hesap sistemi ve online çok oyunculu mod (rastgele eşleşme, arkadaşlar, davet bağlantısı, izleyici ve maç tekrarı, hazır mesajlar, online Büyücü Düellosu) içerir. İnternetsiz ve API anahtarı olmadan çalışır.": "'s own 3D chess game, designed and built from scratch and set in a gothic cathedral. Pieces duel, torches react to the moves. It includes its own six-level chess engine, story mode, match analysis, a shop with themed skins, Wizard Duel with mana and spells, Chess960, King of the Altar, Atomic and Fog of War modes, achievements, the daily puzzle, Tactics Dungeon, Cathedral Seal runs, three venues, 3D sound, theme music, an English interface, accounts and online multiplayer (random matchmaking, friends, invite links, spectating and replays, quick chat, online Wizard Duel). It runs offline and without any API key."
+"'nın tasarlayıp geliştirdiği, gotik bir katedralde geçen 3D satranç oyunu. Taşlar düelloya girer, meşaleler hamlelere tepki verir. Altı kademeli kendi satranç motoru, hikâye modu, maç analizi, mağaza ve tematik skinler, mana ve büyülerle oynanan Büyücü Düellosu, Chess960, Sunak Hâkimiyeti, Atomik ve Savaş Sisi modları, başarımlar, günün bulmacası, Taktik Zindanı, Katedral Mührü seferi, üç mekân, 3D ses, temaya özel müzik, İngilizce arayüz, hesap sistemi ve online çok oyunculu mod (rastgele eşleşme, arkadaşlar, davet bağlantısı, izleyici ve maç tekrarı, hazır mesajlar, online Büyücü Düellosu) içerir. İnternetsiz ve API anahtarı olmadan çalışır.": "'s own 3D chess game, designed and built from scratch and set in a gothic cathedral. Pieces duel, torches react to the moves. It includes its own six-level chess engine, story mode, match analysis, a shop with themed skins, Wizard Duel with mana and spells, Chess960, King of the Altar, Atomic and Fog of War modes, achievements, the daily puzzle, Tactics Dungeon, Cathedral Seal runs, three venues, 3D sound, theme music, an English interface, accounts and online multiplayer (random matchmaking, friends, invite links, spectating and replays, quick chat, online Wizard Duel). It runs offline and without any API key.",
+"Zaferler": "Victories",
+"Kırık cam": "Broken pane",
+"Onarılmış cam": "Repaired pane",
+"Camı Onar": "Repair the Pane",
+"Camları Onar": "Repair the Panes",
+"Yeniden Çöz": "Solve Again",
+"Kırık Camlar": "Broken Panes",
+"Henüz kırık cam yok. Maç bitince \"Maçı Analiz Et\" düğmesine bas; büyük hataların burada kırık cam olur. Doğru hamleyi bulunca cam onarılır.": "No broken panes yet. After a game, press \"Analyze Match\"; your big mistakes become broken panes here. Find the right move and the pane is repaired.",
+"Hataların kırık cama dönüştürülüyor…": "Turning your mistakes into broken panes…",
+"Bu maçtan kırık cam çıkmadı.": "This game left no broken panes.",
+"Daha iyi hamleyi bul": "Find the better move",
+"Çözüm gösterildi. Cam kırık kaldı; kendin bulunca onarılır.": "Solution shown. The pane stays broken until you find the move yourself.",
+"Yine buldun! Bu cam zaten onarılmıştı.": "Found it again! This pane was already repaired.",
+"Doğru hamleyi buldun, cam onarıldı.": "You found the right move and the pane is repaired."
 },
 "patterns": [
+[
+"Kırık Camlar ({1})",
+"Broken Panes ({1})"
+],
+[
+"• {1} kırık cam",
+"• broken panes: {1}"
+],
+[
+"Rakip: {1}",
+"Opponent: {1}"
+],
+[
+"{1}. hamlede {2} oynadın. Daha iyisi vardı.",
+"On move {1} you played {2}. There was something better."
+],
+[
+"{1} hatan kırık cam oldu. Doğru hamleyi bulup onar.",
+"Mistakes turned into broken panes: {1}. Find the right move to repair them."
+],
+[
+"Kırık Cam • {1} maçı",
+"Broken Pane • game vs {1}"
+],
+[
+"Maçta oynadığın: {1}",
+"You played: {1}"
+],
+[
+"Kırık cam: {1}",
+"Broken pane: {1}"
+],
+[
+"Onarılmış cam: {1}",
+"Repaired pane: {1}"
+],
 [
 "{1} karşısında zafer",
 "Victory over {1}"

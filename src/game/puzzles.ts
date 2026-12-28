@@ -9,6 +9,8 @@ export type Puzzle = {
   fen: string;
   /** UCI hamleleri: [rakip, oyuncu, rakip, oyuncu, ...] */
   moves: string[];
+  /** Son hamlede kabul edilen, çözüme denk öteki hamleler (yalnızca Kırık Cam) */
+  alts?: string[];
   rating: number;
   themes: string[];
 };

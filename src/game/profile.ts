@@ -1,5 +1,6 @@
 // Oyuncu profili: altın, Elo puanı, istatistikler, skinler, ayarlar (bilgisayarda yerel saklanır)
 
+import { normalizeCracks, type Crack } from './cracks';
 import { normalizeVitray, type VitrayMap } from './vitray';
 
 export type Settings = {
@@ -62,6 +63,8 @@ export type Profile = {
   seal?: { best: number; runs: number; done: number };
   /** Zafer Vitrayları: pencere ("w0"…"w23") → maç, "new" → yer bekleyen */
   vitray: VitrayMap;
+  /** Kırık Camlar: çözülecek ve onarılmış hatalar */
+  cracks: Crack[];
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -133,6 +136,7 @@ export function defaultProfile(): Profile {
     showcase: [],
     puzzles: defaultPuzzleStats(),
     vitray: {},
+    cracks: [],
     updatedAt: 0
   };
 }
@@ -185,6 +189,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     feats: { mates: Number(parsed.feats?.mates) || 0 },
     puzzles: normalizePuzzles(parsed.puzzles),
     vitray: normalizeVitray(parsed.vitray),
+    cracks: normalizeCracks(parsed.cracks),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},

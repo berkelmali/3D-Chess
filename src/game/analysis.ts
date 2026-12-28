@@ -3,7 +3,7 @@
 // İnternet ya da API anahtarı gerekmez.
 
 export type Cells = ({ type: string; color: 'w' | 'b'; hasMoved?: boolean } | null)[][];
-export type PosReq = { cells: Cells; turn: 'w' | 'b'; ep?: { r: number; c: number } | null };
+export type PosReq = { cells: Cells; turn: 'w' | 'b'; ep?: { r: number; c: number } | null; skip?: { fromR: number; fromC: number; toR: number; toC: number }[] };
 export type EvalResult = {
   score: number; // beyaz açısından santipiyon (mat ±10000'e yakın)
   mate: number | null;
