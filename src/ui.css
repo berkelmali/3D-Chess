@@ -2882,6 +2882,11 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .vitray-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 .vitray-actions .primary { grid-column: 1 / -1; }
 .vitray-gallery button:disabled, .vitray-replay button:disabled { opacity: 0.5; cursor: default; }
+.vitray-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.vitray-tabs [aria-pressed='true'] { border-color: var(--gold-bright); color: var(--gold-bright); }
+.crack-stage { display: grid; place-items: center; margin: 12px 0; }
+.crack-stage canvas { display: block; max-width: 100%; height: min(230px, 28vh); }
+.crack-hunt { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 14px 0; padding: 12px 16px; border: 1px solid var(--gold); border-radius: 12px; background: var(--panel-2); }
 .vitray-replay { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: calc(100vw - 32px); padding: 12px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); }
 .vitray-replay-title { font-weight: 700; }
 .vitray-replay-count { color: var(--gold-bright); font-variant-numeric: tabular-nums; }

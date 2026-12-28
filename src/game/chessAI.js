@@ -1269,7 +1269,7 @@ export { TYPE_NAMES };
 // -----------------------------------------------------------------------------
 /**
  * Pozisyonu değerlendirir. Puan beyaz açısından santipiyon (mat: ±(10000 - hamle)).
- * @param {{cells:any[][], turn:'w'|'b', ep?:{r:number,c:number}|null}} req
+ * @param {{cells:any[][], turn:'w'|'b', ep?:{r:number,c:number}|null, skip?:{fromR:number,fromC:number,toR:number,toC:number}[]}} req
  */
 export function analyzePosition(req, timeMs = 300, maxDepth = 64) {
   const pos = Position.fromCells(req.cells, req.turn, req.ep, req);
@@ -1281,8 +1281,11 @@ export function analyzePosition(req, timeMs = 300, maxDepth = 64) {
     const mated = pos.inCheck();
     return { score: mated ? -sign * 10000 : 0, mate: mated ? 0 : null, best: null, bestSan: null, depth: 0, terminal: true };
   }
+  // skip: bu hamleler dışındaki en iyi hamle aranır (başka iyi cevap olup olmadığını ölçmek için)
+  const root = (req.skip || []).length ? moves.filter((m) => { const d = decodeMove(m); return !req.skip.some((s) => d.fromR === s.fromR && d.fromC === s.fromC && d.toR === s.toR && d.toC === s.toC); }) : moves;
+  if (root.length === 0) return null;
   const searcher = new Searcher(pos, timeMs, maxDepth);
-  const res = searcher.iterate(moves);
+  const res = searcher.iterate(root);
   let score = res.score;
   let mate = null;
   if (Math.abs(score) > MATE - 200) {

@@ -36,8 +36,10 @@ const MAX_PLIES = 600;
 export const slotKey = (i: number) => `w${i}`;
 
 type Pt = [number, number];
+type Cell = { type: string; color: 'w' | 'b'; hasMoved: boolean } | null;
 type Move = { fromR: number; fromC: number; toR: number; toC: number; type: string; color: 'w' | 'b'; cap: boolean; check: boolean };
-export type VitrayGame = { moves: Move[]; king: { r: number; c: number }; winner: 'w' | 'b'; mate: boolean; piece: string };
+/** prev: son hamleden önceki konum */
+export type VitrayGame = { prev: { cells: Cell[][]; turn: 'w' | 'b'; ep: { r: number; c: number } | null }; moves: Move[]; king: { r: number; c: number }; winner: 'w' | 'b'; mate: boolean; piece: string };
 export type Pane = { poly: Pt[]; color: string; glow: number; lead: number };
 export type VitrayDesign = { w: number; h: number; unit: number; panes: Pane[]; medal: { at: Pt; r: number; piece: string } };
 
@@ -115,7 +117,6 @@ export function parseUci(u: string) {
 
 /** Hamleleri kurallara göre oynatır; kurala uymayan kayıt için null döner */
 export function replayGame(entry: Pick<VitrayEntry, 'm' | 'c'>): VitrayGame | null {
-  type Cell = { type: string; color: 'w' | 'b'; hasMoved: boolean } | null;
   let cells: Cell[][] = Array.from({ length: 8 }, (_, r) =>
     Array.from({ length: 8 }, (_, c) => {
       const color = r < 2 ? 'b' : 'w';
@@ -125,6 +126,7 @@ export function replayGame(entry: Pick<VitrayEntry, 'm' | 'c'>): VitrayGame | nu
   );
   let turn: 'w' | 'b' = 'w';
   let ep: { r: number; c: number } | null = null;
+  let prev: VitrayGame['prev'] = { cells, turn, ep };
   const moves: Move[] = [];
   for (const u of entry.m.split(' ')) {
     const want = parseUci(u);
@@ -132,6 +134,7 @@ export function replayGame(entry: Pick<VitrayEntry, 'm' | 'c'>): VitrayGame | nu
       (m) => m.fromR === want.fromR && m.fromC === want.fromC && m.toR === want.toR && m.toC === want.toC && (m.promotion || null) === want.promotion
     );
     if (!mv) return null;
+    prev = { cells, turn, ep };
     const p: NonNullable<Cell> = cells[mv.fromR][mv.fromC]!;
     const cap = Boolean(cells[mv.toR][mv.toC]) || mv.enPassant;
     const next = cells.map((row) => row.slice());
@@ -154,7 +157,7 @@ export function replayGame(entry: Pick<VitrayEntry, 'm' | 'c'>): VitrayGame | nu
   cells.forEach((row, r) => row.forEach((p, c) => { if (p && p.type === 'king' && p.color === loser) king = { r, c }; }));
   const last = [...moves].reverse().find((m) => m.color === entry.c);
   const end = gameStatus(cells, turn, ep, undefined);
-  return { moves, king, winner: entry.c, mate: end.over && end.winner === entry.c, piece: last ? last.type : 'king' };
+  return { prev, moves, king, winner: entry.c, mate: end.over && end.winner === entry.c, piece: last ? last.type : 'king' };
 }
 
 // ---------------------------------------------------------------------------

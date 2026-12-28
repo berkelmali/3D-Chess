@@ -34,10 +34,12 @@ import { BerkSeal, AUTHOR } from './Seal';
 import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, puzzleAchievements, newOnes, grant, type Achievement } from './game/achievements';
 import { AchievementBadge } from './Badge';
 import { VitrayGallery } from './VitrayGallery';
+import { CrackGlass } from './CrackList';
+import { addCracks, crackPuzzle, findCracks, type Crack } from './game/cracks';
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -186,7 +188,9 @@ const SQ = (r: number, c: number) => 'abcdefgh'[c] + (8 - r);
 
 type PuzzleCtx = {
   puzzle: Puzzle;
-  kind: 'daily' | 'practice' | 'rush';
+  kind: 'daily' | 'practice' | 'rush' | 'crack';
+  /** Kırık Cam: onarılacak cam */
+  crack?: Crack;
   day: string;
   weekday: number;
   /** Günlük bulmaca bugün zaten çözülmüşse tekrar oynanır, ödül yok */
@@ -278,7 +282,7 @@ type CathedralMateApi = {
     style?: Bot['style'] | null;
   }) => boolean;
   getVariantState?: () => { variant: string; variant960: number | null; castle: { k: number; kr: number; qr: number } | null };
-  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[] }) => boolean;
+  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[]; alts?: string[] }) => boolean;
   puzzleHint?: (showTarget?: boolean) => string | null;
   puzzleReveal?: () => boolean;
   getPuzzleState?: () => { idx: number; total: number; done: boolean; next: string | null } | null;
@@ -387,6 +391,9 @@ export default function App() {
   // Maç sonu analizi
   const [analysis, setAnalysis] = useState<{ status: 'running' | 'done' | 'error'; done: number; total: number; data?: Analysis } | null>(null);
   const analysisSeqRef = useRef(0);
+  /** Analizden sonra aranan kırık camlar: null aranmıyor, 'search' aranıyor, sayı bulunan */
+  const [crackHunt, setCrackHunt] = useState<null | 'search' | number>(null);
+  const [vitrayTab, setVitrayTab] = useState<'wins' | 'cracks'>('wins');
   const [update, setUpdate] = useState<{ tag: string; url: string } | null>(null);
   // Hikâye modu
   const [storyCtx, setStoryCtx] = useState<{ realm: number; idx: number } | null>(null);
@@ -1596,7 +1603,7 @@ export default function App() {
     setPz({ ...ctx, mistakes: 0, hint: 0, revealed: false, status: 'play', idx: 0 });
     setScreen('puzzle');
     screenRef.current = 'puzzle';
-    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves });
+    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves, alts: ctx.puzzle.alts });
     if (!ok) setPz((p) => (p ? { ...p, status: 'error' } : p));
     play('start');
   };
@@ -1613,6 +1620,21 @@ export default function App() {
     const key = dayKey();
     const pick = practicePuzzle(p.rating, p.puzzles?.recent || [], dailyPuzzle(key).puzzle.id);
     runPuzzle({ puzzle: pick, kind: 'practice', day: key, weekday: 0, replay: false });
+  };
+
+  // ---- Kırık Cam ----
+  const openCracks = () => {
+    analysisSeqRef.current++;
+    setAnalysis(null);
+    setResult(null);
+    setShowResult(false);
+    setVitrayTab('cracks');
+    api().enterMenu?.('menu');
+    openScreen('vitray');
+  };
+  const solveCrack = (crack: Crack) => {
+    const puzzle = crackPuzzle(crack);
+    if (puzzle) runPuzzle({ puzzle, kind: 'crack', crack, day: dayKey(), weekday: 0, replay: crack.d > 0 });
   };
 
   // ---- Taktik Zindanı ----
@@ -1727,6 +1749,12 @@ export default function App() {
           ? `Kusursuz çözüm! Serin ${streak} gün oldu.`
           : `Çözdün! Serin ${streak} gün oldu. Hatasız çözersen ödül iki katı.`;
       }
+    } else if (cur.kind === 'crack') {
+      if (!revealed && !cur.replay) {
+        next.solved += 1;
+        gold = clean ? PRACTICE_REWARD : 0;
+      }
+      note = cur.replay ? 'Yine buldun! Bu cam zaten onarılmıştı.' : 'Doğru hamleyi buldun, cam onarıldı.';
     } else if (!revealed) {
       if (cur.kind === 'practice') {
         next.solved += 1;
@@ -1736,7 +1764,10 @@ export default function App() {
       note = cur.replay ? 'Çözdün! Bugünün ödülünü zaten almıştın.' : clean ? 'Kusursuz çözüm!' : 'Çözdün!';
     }
     const earned = newOnes(p, puzzleAchievements({ ...p, puzzles: next }));
-    updateProfile((prev) => grant({ ...prev, gold: prev.gold + gold, puzzles: next }, earned));
+    const fixed = cur.kind === 'crack' && !revealed ? cur.crack!.m : null;
+    updateProfile((prev) =>
+      grant({ ...prev, gold: prev.gold + gold, puzzles: next, cracks: fixed ? prev.cracks.map((k) => (k.m === fixed && !k.d ? { ...k, d: Date.now() } : k)) : prev.cracks }, earned)
+    );
     const achGold = earned.reduce((n, a) => n + a.reward, 0);
     if (earned.length) showToast(`Başarım açıldı: ${earned.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${achGold} altın)`);
     setPz({ ...cur, status: revealed ? 'revealed' : 'solved', revealed, reward: gold + achGold, note });
@@ -1845,6 +1876,9 @@ export default function App() {
     }
     play('click');
     const seq = ++analysisSeqRef.current;
+    // Kırık Cam: yalnızca oyuncunun kendi, baştan başlayan klasik maçları
+    const canCrack = modeOnRef.current === 'classic' && !startFenRef.current && !sealMatchRef.current && !isHotseat && !isSpectator;
+    setCrackHunt(null);
     setShowResult(false);
     setAnalysis({ status: 'running', done: 0, total: h.positions.length + 1 });
     const pc = playerColorRef.current;
@@ -1859,7 +1893,20 @@ export default function App() {
           setAnalysis((a) => (a && a.status === 'running' ? { ...a, done, total } : a));
         }
       );
-      if (analysisSeqRef.current === seq) setAnalysis({ status: 'done', done: 1, total: 1, data });
+      if (analysisSeqRef.current !== seq) return;
+      setAnalysis({ status: 'done', done: 1, total: 1, data });
+      if (canCrack) {
+        setCrackHunt('search');
+        const { run, dispose } = createRunner();
+        try {
+          const fresh = await findCracks(run, h.positions, data.moves, { color: pc, opp: botRef.current.name });
+          // pencere kapatılsa da bulunan camlar kaydedilir
+          if (fresh.length) updateProfile((prev) => ({ ...prev, cracks: addCracks(prev.cracks, fresh) }));
+          if (analysisSeqRef.current === seq) setCrackHunt(fresh.length);
+        } finally {
+          dispose();
+        }
+      }
     } catch {
       if (analysisSeqRef.current === seq) setAnalysis({ status: 'error', done: 0, total: 0 });
     }
@@ -2568,6 +2615,7 @@ export default function App() {
     return rows;
   }, [moves]);
 
+  const crackedCount = profile.cracks.filter((k) => !k.d).length;
   const isHotseat = bot.id === 'hotseat';
   // izleyici de iki tarafı tarafsız görür (kazandın/kaybettin yerine beyaz/siyah kazandı)
   const twoSided = isHotseat || isSpectator;
@@ -2776,10 +2824,11 @@ export default function App() {
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
             </button>
-            <button className="menu-btn story" id="btn-menu-vitray" onClick={() => openScreen('vitray')}>
+            <button className="menu-btn story" id="btn-menu-vitray" onClick={() => { setVitrayTab('wins'); openScreen('vitray'); }}>
               <span className="menu-btn-icon">❖</span> Vitray Galerisi
               <span className="menu-btn-sub">
                 {`${Object.keys(profile.vitray).filter((k) => !isPending(k)).length}/${VITRAY_SLOTS} pencere${profile.vitray[PENDING_KEY] ? ' • yeni vitray yer bekliyor' : ''}`}
+                {crackedCount > 0 && <span>{` • ${crackedCount} kırık cam`}</span>}
               </span>
             </button>
             <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
@@ -3798,6 +3847,9 @@ export default function App() {
       {screen === 'vitray' && (
         <VitrayGallery
           map={profile.vitray}
+          cracks={profile.cracks}
+          startTab={vitrayTab}
+          onSolveCrack={solveCrack}
           lang={profile.settings.lang}
           reasonText={REASON_TEXT}
           api={api}
@@ -4092,13 +4144,22 @@ export default function App() {
             )}
             <div className="pz-head">
               <div className="pz-kicker">
-                {pz.kind === 'daily' ? `Günün Bulmacası • ${WEEKDAY_NAMES[pz.weekday]}` : pz.kind === 'rush' ? 'Zindan bulmacası' : 'Alıştırma Bulmacası'}
+                {pz.kind === 'daily' ? `Günün Bulmacası • ${WEEKDAY_NAMES[pz.weekday]}` : pz.kind === 'rush' ? 'Zindan bulmacası' : pz.crack ? `Kırık Cam • ${pz.crack.o} maçı` : 'Alıştırma Bulmacası'}
               </div>
               <div className="pz-title">
-                {pz.puzzle.moves.length > 0 && (pz.puzzle.fen.split(' ')[1] === 'w' ? 'Siyah' : 'Beyaz')} oynar ve kazanır
+                {pz.crack ? (
+                  'Daha iyi hamleyi bul'
+                ) : (
+                  <>{pz.puzzle.moves.length > 0 && (pz.puzzle.fen.split(' ')[1] === 'w' ? 'Siyah' : 'Beyaz')} oynar ve kazanır</>
+                )}
               </div>
+              {pz.crack && (
+                <div className="crack-stage" id="crack-stage">
+                  <CrackGlass crack={pz.crack} repaired={pz.status === 'solved' || pz.replay} sew={!pz.replay} px={260} />
+                </div>
+              )}
               <div className="pz-meta">
-                <span className="pz-chip">♞ {pz.puzzle.rating}</span>
+                {pz.crack ? <span className="pz-chip">{`Maçta oynadığın: ${pz.crack.s}`}</span> : <span className="pz-chip">♞ {pz.puzzle.rating}</span>}
                 {pz.kind === 'daily' && <span className="pz-chip">{WEEKDAY_LEVEL[pz.weekday]}</span>}
                 <span className="pz-chip">{Math.ceil((pz.puzzle.moves.length - 1) / 2)} hamle</span>
               </div>
@@ -4112,7 +4173,7 @@ export default function App() {
               {pz.status === 'correct' && 'Doğru! Devam et.'}
               {pz.status === 'wrong' && 'Bu hamle değil. Tekrar dene.'}
               {pz.status === 'solved' && (pz.note || 'Çözdün!')}
-              {pz.status === 'revealed' && 'Çözüm gösterildi. Yarın yeni bir bulmaca seni bekliyor.'}
+              {pz.status === 'revealed' && (pz.crack ? 'Çözüm gösterildi. Cam kırık kaldı; kendin bulunca onarılır.' : 'Çözüm gösterildi. Yarın yeni bir bulmaca seni bekliyor.')}
               {pz.status === 'error' && 'Bu bulmaca yüklenemedi. Bir sonrakini dene.'}
             </div>
             <div className="pz-progress">
@@ -4131,7 +4192,7 @@ export default function App() {
                 )}
               </div>
             )}
-            {pz.kind !== 'rush' && (<>
+            {pz.kind !== 'rush' && !pz.crack && (<>
             <div className="pz-streak" id="puzzle-streak">
               🔥 Günlük seri: <b>{shownStreak}</b> gün
               <span className="pz-best">En iyi: {profile.puzzles?.best || 0} • Çözülen: {profile.puzzles?.solved || 0}</span>
@@ -4158,21 +4219,25 @@ export default function App() {
                     <span>👁</span>Çözüm
                   </button>
                 </>
+              ) : pz.crack ? (
+                <button className="act-btn" id="btn-pz-cracks" onClick={openCracks}>
+                  <span>❖</span>Kırık Camlar
+                </button>
               ) : (
                 <button className="act-btn" id="btn-pz-next" onClick={() => startPractice()}>
                   <span>➜</span>Alıştırma
                 </button>
               )}
-              <button className="act-btn" id="btn-pz-retry" onClick={() => (pz.kind === 'daily' ? openDaily() : runPuzzle({ ...pz }))}>
+              <button className="act-btn" id="btn-pz-retry" onClick={() => (pz.kind === 'daily' ? openDaily() : runPuzzle({ ...pz, replay: pz.replay || (pz.kind === 'crack' && pz.status === 'solved') }))}>
                 <span>⟳</span>Baştan
               </button>
               <button className="act-btn" id="btn-pz-menu" onClick={goMenu}>
                 <span>☰</span>Menü
               </button>
             </div>
-            <a className="pz-source" href={puzzleUrl(pz.puzzle.id)} target="_blank" rel="noreferrer">
+            {!pz.crack && <a className="pz-source" href={puzzleUrl(pz.puzzle.id)} target="_blank" rel="noreferrer">
               Bulmaca: Lichess veritabanı (CC0) #{pz.puzzle.id}
-            </a>
+            </a>}
           </aside>
         )}
 
@@ -4772,6 +4837,22 @@ export default function App() {
                 </div>
               )}
               {analysis.status === 'error' && <p>Analiz tamamlanamadı. Tekrar deneyebilirsin.</p>}
+              {analysis.status === 'done' && crackHunt !== null && (
+                <div className="crack-hunt" id="crack-hunt" role="status">
+                  <span>
+                    {crackHunt === 'search'
+                      ? 'Hataların kırık cama dönüştürülüyor…'
+                      : crackHunt > 0
+                        ? `${crackHunt} hatan kırık cam oldu. Doğru hamleyi bulup onar.`
+                        : 'Bu maçtan kırık cam çıkmadı.'}
+                  </span>
+                  {crackHunt !== 'search' && crackHunt > 0 && (
+                    <button className="small-btn" id="btn-open-cracks" onClick={openCracks}>
+                      Camları Onar
+                    </button>
+                  )}
+                </div>
+              )}
               {analysis.status === 'done' && analysis.data && (
                 <AnalysisView data={analysis.data} whiteName={nameOf('w')} blackName={nameOf('b')} />
               )}

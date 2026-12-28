@@ -2977,7 +2977,8 @@ export function initCathedralMate() {
         const promoLetter = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n' };
         const isPromo = piece.type === 'pawn' && (toR === 0 || toR === 7);
         const uci = sqUci(fromR, fromC) + sqUci(toR, toC) + (isPromo ? promoLetter[options.promotion] || 'q' : '');
-        let ok = uci === want;
+        // alts: son hamlede kabul edilen, çözüme denk öteki hamleler (Kırık Cam)
+        let ok = uci === want || (puzzle.idx === puzzle.moves.length - 1 && puzzle.alts.includes(uci));
         if (!ok) {
           try {
             ok = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC, enPassantTarget, isPromo ? options.promotion || 'queen' : null).endsWith('#');
@@ -6354,7 +6355,8 @@ export function initCathedralMate() {
     function playPuzzleAuto() {
       puzzleTimer = null;
       if (!puzzle || puzzle.done || puzzle.idx % 2 !== 0) return;
-      if (isAnimatingMove) {
+      // Hamle, süren kamera geçişini keser: yavaş cihazda önce kameranın tahtaya varması beklenir
+      if (isAnimatingMove || activeCamTransition) {
         puzzleTimer = setTimeout(playPuzzleAuto, 120);
         return;
       }
@@ -6384,9 +6386,10 @@ export function initCathedralMate() {
     }
     /**
      * Bulmacayı başlatır. cells: 8x8 taş dizisi, turn: ilk hamleyi yapacak (rakip) taraf,
-     * castling: 'KQkq' biçimi, ep: geçerken alma karesi ya da null, moves: UCI çözüm (ilk hamle rakibin).
+     * castling: 'KQkq' biçimi, ep: geçerken alma karesi ya da null, moves: UCI çözüm (ilk hamle rakibin),
+     * alts: son hamlede kabul edilen denk hamleler.
      */
-    window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves }) => {
+    window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves, alts = [] }) => {
       if (!Array.isArray(moves) || moves.length < 2) return false;
       stopPuzzle();
       duelMode = false;
@@ -6408,7 +6411,8 @@ export function initCathedralMate() {
       isAnimatingMove = false;
       playerColor = turn === 'w' ? 'b' : 'w';
       gameActive = true;
-      puzzle = { moves: moves.slice(), idx: 0, done: false, revealing: false };
+      camera.clearViewOffset();
+      puzzle = { moves: moves.slice(), alts, idx: 0, done: false, revealing: false };
       resetChessBoard(true, false);
       clearAllPieces();
       for (let r = 0; r < 8; r++) {
