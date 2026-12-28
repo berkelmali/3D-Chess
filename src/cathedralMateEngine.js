@@ -1580,6 +1580,8 @@ export function initCathedralMate() {
 
     let botStyle = null;
     let customStart = false;
+    let captureCam = false;       // süren hamlede kamerayı düello sahnesi yönetiyor
+    let film = null;              // Katedral Sineması: { saved, shot, onFrame }
     function uciHistoryList() {
       const P = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n' };
       return moveHistory.map((h) => {
@@ -1875,8 +1877,8 @@ export function initCathedralMate() {
         if (d.mesh) scene.remove(d.mesh);
       }
       shatterDebris.length = 0;
+      // Işık gizlenmez, yalnızca söner: ışık sayısı değişince bütün malzemeler yeniden derlenir ve oyun donar
       impactFlashLight.intensity = 0;
-      impactFlashLight.visible = false;
       if (activeDuelSavedCam) {
         camera.position.copy(activeDuelSavedCam.pos);
         orbitControls.target.copy(activeDuelSavedCam.target);
@@ -3008,7 +3010,7 @@ export function initCathedralMate() {
 
       let sanBase = '';
       try {
-        sanBase = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC, enPassantTarget, promotionType, vopts({ castleMove: Boolean(vCastle) })).replace(/[+#]$/, '');
+        sanBase = moveToSAN(boardCells(), currentTurn, fromR, fromC, toR, toC, enPassantTarget, promotionType, vopts(variantRules() ? { castleMove: Boolean(vCastle) } : undefined)).replace(/[+#]$/, '');
       } catch (e) {}
 
       // Save board state snapshot (including pre-move scriptCursor & scriptDeviated) so Left Arrow / [ can step backward & re-record
@@ -3080,6 +3082,7 @@ export function initCathedralMate() {
       const didCapture = Boolean(captured);
       const isCapture = didCapture && cinematicCaptures && variant !== 'atomic' && variant !== 'fog';
       isAnimatingMove = true;
+      captureCam = isCapture;
       activeCamTransition = null;
       clearSquareHighlights();
       selectedSquare = null;
@@ -6161,6 +6164,7 @@ export function initCathedralMate() {
     }
 
     window.cathedralMate.enterMenu = (kind = 'menu') => {
+      dropFilm();
       camera.clearViewOffset();
       aiRequestSeq++;
       onlineMode = false;
@@ -6194,6 +6198,7 @@ export function initCathedralMate() {
     };
 
     window.cathedralMate.startGame = ({ color = 'w', level = 4, cinematic = true, online = false, hotseat = false, duel = false, variant: v = 'standard', variant960: n960 = null, style = null, spectator = false } = {}) => {
+      dropFilm();
       camera.clearViewOffset();
       botLevel = level;
       botStyle = style && typeof style === 'object' ? style : null;
@@ -6601,6 +6606,93 @@ export function initCathedralMate() {
       })),
       final: { cells: boardCells(), turn: currentTurn, ep: enPassantTarget }
     });
+    // =========================================================================
+    // Katedral Sineması: biten maç saklanır, sahneler tahtada yeniden oynanır, sonunda maç geri konur
+    // =========================================================================
+    function dropFilm() {
+      if (!film) return;
+      ({ animSpeedMode, cinematicCaptures } = film.saved);
+      film = null;
+    }
+    window.cathedralMate.filmBegin = () => {
+      if (film || puzzle || isAnimatingMove) return false;
+      film = {
+        saved: {
+          snap: captureBoardSnapshot(), moveHistory, positionKeys, halfmoveHistory, halfmoveClock, resultEmitted,
+          gameActive, onlineMode, hotseatMode, spectatorMode, customStart, botLevel, botStyle, animSpeedMode, cinematicCaptures
+        },
+        shot: null,
+        onFrame: null
+      };
+      camera.clearViewOffset();
+      return true;
+    };
+    window.cathedralMate.filmFrame = (cb) => {
+      if (film) film.onFrame = cb;
+    };
+    window.cathedralMate.filmPosition = ({ cells, turn, ep }) => {
+      if (!film) return;
+      spectatorMode = false;
+      animSpeedMode = 'cinematic';
+      window.cathedralMate.startPosition({ cells, turn, ep, color: playerColor, hotseat: true });
+      activeCamTransition = null;
+    };
+    // Hamleyi en az taşın kapattığı yönden çeken, yavaşça dönüp yaklaşan kamera. Hamle verilmezse tahtanın geneli
+    window.cathedralMate.filmShot = (m) => {
+      if (!film) return;
+      if (!m) {
+        film.shot = { x: 0, z: 0, az: playerColor === 'b' ? -Math.PI / 2 : Math.PI / 2, dist: 3, push: 0.4, height: 1.5, t: 0 };
+        return;
+      }
+      const a = boardToWorld(m.fromR, m.fromC);
+      const b = boardToWorld(m.toR, m.toC);
+      const x = (a.x + b.x) / 2;
+      const z = (a.z + b.z) / 2;
+      const dist = 1.5 + Math.hypot(b.x - a.x, b.z - a.z) * 0.35;
+      const heading = Math.atan2(b.z - a.z, b.x - a.x);
+      let best = null;
+      for (let i = 0; i < 16; i++) {
+        const az = (i / 16) * Math.PI * 2;
+        const dx = Math.cos(az);
+        const dz = Math.sin(az);
+        // Yandan bakış ve oyuncunun tarafı yeğlenir
+        let cost = Math.abs(Math.cos(az - heading)) + (playerColor === 'b' ? dz : -dz) * 0.5;
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            if (!boardState[r][c] || (r === m.fromR && c === m.fromC) || (r === m.toR && c === m.toC)) continue;
+            const p = boardToWorld(r, c);
+            const along = (p.x - x) * dx + (p.z - z) * dz;
+            const off = Math.abs((p.x - x) * dz - (p.z - z) * dx);
+            if (along > 0.1 && along < 0.9 && off < 0.3) cost += 0.8 * (1 - along);
+          }
+        }
+        if (!best || cost < best.cost) best = { cost, az };
+      }
+      film.shot = { x, z, az: best.az, dist, push: 0.3, height: 1.05, t: 0 };
+    };
+    function updateFilmCamera(dt) {
+      if (!film || !film.shot || checkmateState.active || (isAnimatingMove && captureCam)) return;
+      const s = film.shot;
+      s.t += dt;
+      const az = s.az - 0.12 + s.t * 0.05;
+      const dist = s.dist - s.push * (1 - Math.exp(-s.t / 3));
+      camera.position.set(s.x + Math.cos(az) * dist, BOARD_SURFACE_Y + s.height, s.z + Math.sin(az) * dist);
+      orbitControls.target.set(s.x, BOARD_SURFACE_Y + 0.18, s.z);
+      camera.lookAt(orbitControls.target);
+    }
+    window.cathedralMate.filmEnd = () => {
+      if (!film) return;
+      const { snap, ...rest } = film.saved;
+      film = null;
+      resetChessBoard(false, false);
+      restoreBoardSnapshot(snap);
+      ({
+        moveHistory, positionKeys, halfmoveHistory, halfmoveClock, resultEmitted,
+        gameActive, onlineMode, hotseatMode, spectatorMode, customStart, botLevel, botStyle, animSpeedMode, cinematicCaptures
+      } = rest);
+      setCameraForSide(playerColor);
+      updateTurnUI();
+    };
     window.cathedralMate.setCoordinates = (v) => {
       coordGroup.visible = Boolean(v);
     };
@@ -6626,7 +6718,8 @@ export function initCathedralMate() {
       }
     }
     window.cathedralMate.endGameRemote = ({ result, reason }) => {
-      if (!gameActive || resultEmitted) return false;
+      // Film sırasında tahta maçın değil: biten maçın odasından gelen olaylar sahneleri durdurmasın
+      if (film || !gameActive || resultEmitted) return false;
       gameOver = true;
       emitResultOnce({ result, reason });
       return true;
@@ -7177,8 +7270,10 @@ export function initCathedralMate() {
         renderer.shadowMap.needsUpdate = true;
       }
 
+      updateFilmCamera(dt);
       if (doRender) {
         renderer.render(scene, camera);
+        if (film && film.onFrame) film.onFrame(dt, renderer.domElement);
       }
     }
 

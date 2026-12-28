@@ -12,7 +12,7 @@ export function setSpatialSound(v: boolean) {
   if (!v) stopCrackle();
 }
 function dest(c: AudioContext): AudioNode {
-  return curDest || c.destination;
+  return curDest || audioOutput(c);
 }
 
 function ac() {
@@ -30,6 +30,32 @@ function ac() {
 /** Müzik de aynı ses bağlamını kullanır */
 export function getAudioContext() {
   return ac();
+}
+
+let outBus: GainNode | null = null;
+/** Bütün sesler (müzik dahil) hoparlöre bu ortak çıkıştan gider */
+export function audioOutput(c: AudioContext): AudioNode {
+  if (!outBus) {
+    outBus = c.createGain();
+    outBus.connect(c.destination);
+  }
+  return outBus;
+}
+/** Film kaydı için çalan sesleri dinler */
+export function tapAudio() {
+  const c = ac();
+  if (!c) return null;
+  const bus = audioOutput(c);
+  const node = c.createMediaStreamDestination();
+  bus.connect(node);
+  let on = true;
+  return {
+    stream: node.stream,
+    stop: () => {
+      if (on) bus.disconnect(node);
+      on = false;
+    }
+  };
 }
 
 export function setSoundEnabled(v: boolean) {
@@ -185,7 +211,7 @@ export function startCrackle() {
     const t = c.currentTime + 0.01;
     const p = c.createStereoPanner();
     p.pan.value = (Math.random() < 0.5 ? -1 : 1) * (0.65 + Math.random() * 0.3);
-    p.connect(c.destination);
+    p.connect(audioOutput(c));
     const n = 1 + Math.floor(Math.random() * 3);
     for (let i = 0; i < n; i++) {
       const src = c.createBufferSource();
@@ -220,7 +246,7 @@ export function play(kind: Sfx, pan?: number) {
   if (spatial && typeof pan === 'number' && isFinite(pan) && c.createStereoPanner) {
     const p = c.createStereoPanner();
     p.pan.value = Math.max(-1, Math.min(1, pan));
-    p.connect(c.destination);
+    p.connect(audioOutput(c));
     curDest = p;
   }
   try {

@@ -817,9 +817,28 @@
 "Daha iyi hamleyi bul": "Find the better move",
 "Çözüm gösterildi. Cam kırık kaldı; kendin bulunca onarılır.": "Solution shown. The pane stays broken until you find the move yourself.",
 "Yine buldun! Bu cam zaten onarılmıştı.": "Found it again! This pane was already repaired.",
-"Doğru hamleyi buldun, cam onarıldı.": "You found the right move and the pane is repaired."
+"Doğru hamleyi buldun, cam onarıldı.": "You found the right move and the pane is repaired.",
+"Katedral Sineması": "Cathedral Cinema",
+"Katedral Sineması: maçın dönüm noktalarını film olarak izle, videosunu kaydet.": "Cathedral Cinema: watch the turning points of the game as a film and save the video.",
+"Filmi İzle": "Watch the Film",
+"Filmden çık": "Leave film",
+"Film bitti": "The End",
+"Bu cihazda video kaydedilemiyor.": "Video cannot be recorded on this device.",
+"Videoyu Kaydet": "Save Video",
+"Film kaydediliyor": "Saving the film",
+"Yeniden İzle": "Watch Again",
+"Maça Dön": "Back to Game",
+"Film hazırlanıyor…": "Preparing the film…"
 },
 "patterns": [
+[
+"{1}: kazanma şansı %{2} → %{3}",
+"{1}: win chance {2}% → {3}%"
+],
+[
+"{1} kazandı",
+"{1} won"
+],
 [
 "Kırık Camlar ({1})",
 "Broken Panes ({1})"
