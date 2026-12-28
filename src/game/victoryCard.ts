@@ -234,6 +234,11 @@ export function cardBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
 export async function saveCard(canvas: HTMLCanvasElement, fileName: string) {
   const blob = await cardBlob(canvas);
   if (!blob) return false;
+  saveBlob(blob, fileName);
+  return true;
+}
+
+export function saveBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -242,7 +247,6 @@ export async function saveCard(canvas: HTMLCanvasElement, fileName: string) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  return true;
 }
 
 export async function copyCard(canvas: HTMLCanvasElement) {

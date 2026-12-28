@@ -7,7 +7,7 @@
 //   Maya: pentatonik marimba, çıngırak, yarık davul, orman ve kuşlar
 // Ruh hâli: menüde yumuşak, maçta tam, şahta kalp atışı eklenir, maç sonunda kısılır.
 
-import { getAudioContext } from './sound';
+import { audioOutput, getAudioContext } from './sound';
 
 export type MusicTheme = 'cathedral' | 'egypt' | 'viking' | 'japan' | 'maya';
 export type MusicMood = 'menu' | 'game' | 'check' | 'end';
@@ -75,7 +75,7 @@ function ensureGraph() {
   if (!ctx) return false;
   master = ctx.createGain();
   master.gain.value = 0;
-  master.connect(ctx.destination);
+  master.connect(audioOutput(ctx));
   bus = ctx.createGain();
   bus.gain.value = 1;
   bus.connect(master);

@@ -35,11 +35,13 @@ import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements,
 import { AchievementBadge } from './Badge';
 import { VitrayGallery } from './VitrayGallery';
 import { CrackGlass } from './CrackList';
+import { warmRecorder } from './game/film';
+import { FilmPlayer, type Film, type FilmApi } from './FilmPlayer';
 import { addCracks, crackPuzzle, findCracks, type Crack } from './game/cracks';
 import { addVitray, historyToUci, moveVitray, replayGame, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -165,7 +167,7 @@ import {
 } from './game/puzzles';
 import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray' | 'film';
 
 type SpellId = 'freeze' | 'shield' | 'revive';
 type DuelState = {
@@ -391,6 +393,7 @@ export default function App() {
   // Maç sonu analizi
   const [analysis, setAnalysis] = useState<{ status: 'running' | 'done' | 'error'; done: number; total: number; data?: Analysis } | null>(null);
   const analysisSeqRef = useRef(0);
+  const [film, setFilm] = useState<Film | null>(null);
   /** Analizden sonra aranan kırık camlar: null aranmıyor, 'search' aranıyor, sayı bulunan */
   const [crackHunt, setCrackHunt] = useState<null | 'search' | number>(null);
   const [vitrayTab, setVitrayTab] = useState<'wins' | 'cracks'>('wins');
@@ -1912,6 +1915,7 @@ export default function App() {
       );
       if (analysisSeqRef.current !== seq) return;
       setAnalysis({ status: 'done', done: 1, total: 1, data });
+      warmRecorder();
       if (canCrack) {
         setCrackHunt('search');
         const { run, dispose } = createRunner();
@@ -1972,6 +1976,28 @@ export default function App() {
     setImportOpen(false);
     play('click');
     startGame(bot, colorChoice, false, null, res);
+  };
+
+  // ---- Katedral Sineması ----
+  const openFilm = (moves: Film['moves']) => {
+    const positions = api().getHistory?.().positions as unknown as Film['positions'];
+    if (!positions?.length || positions.length !== moves.length) return;
+    play('click');
+    const w = result?.winner;
+    setFilm({
+      positions,
+      moves,
+      white: nameOf('w'),
+      black: nameOf('b'),
+      ending: w === 'w' || w === 'b' ? `${nameOf(w)} kazandı` : 'Berabere',
+      playerColor
+    });
+    setScreen('film');
+    screenRef.current = 'film';
+  };
+  const closeFilm = () => {
+    setScreen('game');
+    screenRef.current = 'game';
   };
 
   const closeAnalysis = () => {
@@ -2659,7 +2685,7 @@ export default function App() {
 
   // Müzik ruh hâli: menüde yumuşak, maçta tam, şahta kalp atışı, maç sonunda kısık
   useEffect(() => {
-    setMusicMood(screen === 'puzzle' ? 'game' : screen !== 'game' ? 'menu' : result ? 'end' : check ? 'check' : 'game');
+    setMusicMood(screen === 'puzzle' || screen === 'film' ? 'game' : screen !== 'game' ? 'menu' : result ? 'end' : check ? 'check' : 'game');
   }, [screen, result, check]);
   const sideToMove: 'w' | 'b' = moves.length % 2 === 0 ? 'w' : 'b';
   const nameOf = (c: 'w' | 'b') =>
@@ -3860,6 +3886,11 @@ export default function App() {
         </div>
       )}
 
+      {/* KATEDRAL SİNEMASI */}
+      {screen === 'film' && film && (
+        <FilmPlayer film={film} lang={profile.settings.lang} api={api as () => FilmApi} onClose={closeFilm} showToast={showToast} />
+      )}
+
       {/* VİTRAY GALERİSİ */}
       {screen === 'vitray' && (
         <VitrayGallery
@@ -4868,6 +4899,14 @@ export default function App() {
                       Camları Onar
                     </button>
                   )}
+                </div>
+              )}
+              {analysis.status === 'done' && analysis.data && (
+                <div className="crack-hunt">
+                  <span>Katedral Sineması: maçın dönüm noktalarını film olarak izle, videosunu kaydet.</span>
+                  <button className="small-btn" id="btn-open-film" onClick={() => openFilm(analysis.data!.moves)}>
+                    Filmi İzle
+                  </button>
                 </div>
               )}
               {analysis.status === 'done' && analysis.data && (
