@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { addVitray, designVitray, historyToUci, moveVitray, normalizeVitray, parseUci, polyArea, replayGame, slotKey, LANCET_HULL, PENDING_KEY, ROSE_HULL, ROSE_SLOT, VITRAY_SLOTS } from '../src/game/vitray.ts';
+import { addVitray, designVitray, historyToUci, mergeVitrays, moveVitray, pendingVitrays, normalizeVitray, parseUci, polyArea, replayGame, slotKey, LANCET_HULL, PENDING_KEY, ROSE_HULL, ROSE_SLOT, VITRAY_SLOTS } from '../src/game/vitray.ts';
 import { findWindows } from '../src/game/vitrayWindows.js';
 
 const OPERA =
@@ -76,6 +76,25 @@ test('Vitray arşivi: boş pencere, bekleyen vitray, taşıma ve yer değiştirm
   assert.equal(toRose.w3, undefined);
   assert.equal(toRose[slotKey(ROSE_SLOT)].t, 3);
   assert.equal(moveVitray(map, slotKey(ROSE_SLOT), 'w0'), map, 'boş pencereden taşınmaz');
+});
+
+test('Vitray arşivi: pencereler doluyken gelen vitraylar sırada bekler, hiçbiri silinmez', () => {
+  let map = {};
+  for (let i = 0; i < ROSE_SLOT + 12; i++) map = addVitray(map, entry(OPERA, 'w', i)).map;
+  assert.deepEqual(pendingVitrays(map).map((e) => e.t), Array.from({ length: 12 }, (_, i) => ROSE_SLOT + i));
+  assert.deepEqual(normalizeVitray(JSON.parse(JSON.stringify(map))), map);
+  const placed = moveVitray(map, PENDING_KEY, slotKey(ROSE_SLOT));
+  assert.equal(placed[slotKey(ROSE_SLOT)].t, ROSE_SLOT);
+  assert.deepEqual(pendingVitrays(placed).map((e) => e.t), Array.from({ length: 11 }, (_, i) => ROSE_SLOT + 1 + i));
+});
+
+test('Vitray arşivi: iki cihazın vitrayları birleşir, aynı maç iki kez eklenmez', () => {
+  const e = (t) => entry(OPERA, 'w', t);
+  const win = { w0: e(1), w5: e(2), w1: e(4) };
+  const merged = mergeVitrays(win, { w0: e(1), w1: e(2), w2: e(3), w5: e(6), new: e(5) });
+  assert.deepEqual(Object.values(merged).map((x) => x.t).sort(), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([merged.w0.t, merged.w5.t, merged.w1.t, merged.w2.t], [1, 2, 4, 3]);
+  assert.deepEqual(mergeVitrays(win, win), win);
 });
 
 test('Vitray arşivi: bozuk kayıtlar atılır, sağlamlar korunur', () => {

@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultProfile, resolveProfiles } from '../src/game/profile.ts';
+
+const P = (o) => ({ ...defaultProfile(), ...o });
+
+test('Bulutu hiç okumamış cihaz, saati yeni olsa da buluttaki profili ezmez', () => {
+  const cloud = P({ gold: 777, rating: 1200, updatedAt: 100, story: { ice: 3 } });
+  const blank = P({ updatedAt: 999, achievements: { mate: 5 } });
+  const r = resolveProfiles(blank, cloud, { fresh: true });
+  assert.equal(r.cloudWon, true);
+  assert.equal(r.profile.gold, 777);
+  assert.equal(r.profile.rating, 1200);
+  assert.deepEqual(r.profile.achievements, { mate: 5 });
+  assert.equal(r.profile.story.ice, 3);
+});
+
+test('Araya başka cihaz girmediyse yerel kayıt olduğu gibi yazılır', () => {
+  const local = P({ gold: 10, updatedAt: 200 });
+  const cloud = P({ gold: 50, updatedAt: 100, ownedPieces: ['klasik', 'buz'] });
+  assert.equal(resolveProfiles(local, cloud, { seen: 100 }).profile, local);
+  assert.equal(resolveProfiles(local, null).profile, local);
+});
+
+test('İki cihaz: yeni kayıt geçerli olur, biriken kazanımlar birleşir', () => {
+  const local = P({ gold: 10, updatedAt: 300, ownedPieces: ['klasik', 'lav'], story: { ice: 1, lava: 2 }, achievements: { a: 1 } });
+  const cloud = P({ gold: 50, updatedAt: 200, ownedPieces: ['klasik', 'buz'], story: { ice: 3 }, achievements: { b: 2 } });
+  const { profile, cloudWon } = resolveProfiles(local, cloud, { seen: 100 });
+  assert.equal(cloudWon, false);
+  assert.equal(profile.gold, 10);
+  assert.deepEqual(profile.ownedPieces, ['klasik', 'lav', 'buz']);
+  assert.deepEqual(profile.story, { ice: 3, lava: 2 });
+  assert.deepEqual(profile.achievements, { a: 1, b: 2 });
+  assert.equal(resolveProfiles({ ...local, updatedAt: 150 }, cloud, { seen: 100 }).profile.gold, 50);
+});

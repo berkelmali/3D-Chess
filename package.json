@@ -7,7 +7,7 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build --base=./",
     "lint": "tsc --noEmit",
-    "test": "node --test test/applet.test.mjs test/vitray.test.mjs test/cracks.test.mjs test/film.test.mjs",
+    "test": "node --test test/applet.test.mjs test/vitray.test.mjs test/cracks.test.mjs test/film.test.mjs test/cloud.test.mjs",
     "start": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win --x64"
   },

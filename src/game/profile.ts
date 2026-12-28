@@ -1,7 +1,7 @@
 // Oyuncu profili: altın, Elo puanı, istatistikler, skinler, ayarlar (bilgisayarda yerel saklanır)
 
-import { normalizeCracks, type Crack } from './cracks';
-import { normalizeVitray, type VitrayMap } from './vitray';
+import { mergeCracks, normalizeCracks, type Crack } from './cracks.ts';
+import { mergeVitrays, normalizeVitray, type VitrayMap } from './vitray.ts';
 
 export type Settings = {
   sound: boolean;
@@ -61,7 +61,7 @@ export type Profile = {
   puzzles: PuzzleStats;
   /** Katedral Mührü: en iyi sefer (zafer sayısı), biten sefer sayısı, kırılan mühür sayısı */
   seal?: { best: number; runs: number; done: number };
-  /** Zafer Vitrayları: pencere ("w0"…"w23") → maç, "new" → yer bekleyen */
+  /** Zafer Vitrayları: pencere ("w0"…"w23") → maç, "new", "new1"… → yer bekleyenler */
   vitray: VitrayMap;
   /** Kırık Camlar: çözülecek ve onarılmış hatalar */
   cracks: Crack[];
@@ -197,6 +197,50 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     ownedBoards: Array.isArray(parsed.ownedBoards) && parsed.ownedBoards.length ? parsed.ownedBoards : base.ownedBoards,
     updatedAt: Number(parsed.updatedAt) || 0
   } as Profile;
+}
+
+/**
+ * Bu cihazın kaydı ile buluttaki kayıttan hangisinin geçerli olduğunu seçer.
+ * fresh: bu cihaz bulutu henüz hiç okumadı, yerel kayıt boş başladı; saati yeni olsa da bulut kazanır.
+ * seen: bu cihazın bulutta en son gördüğü updatedAt; değişmediyse araya başka cihaz girmemiştir.
+ */
+export function resolveProfiles(local: Profile, cloud: Profile | null, o: { fresh?: boolean; seen?: number | null } = {}): { profile: Profile; cloudWon: boolean } {
+  if (!cloud || (!o.fresh && o.seen != null && cloud.updatedAt === o.seen)) return { profile: local, cloudWon: false };
+  const cloudWon = Boolean(o.fresh) || cloud.updatedAt >= local.updatedAt;
+  const [win, other] = cloudWon ? [cloud, local] : [local, cloud];
+  return { profile: mergeProfiles(win, other), cloudWon };
+}
+
+/** Altın, puan ve ayarlar geçerli kayıttan gelir; iki cihazda ayrı ayrı kazanılıp biriken şeyler birleşir */
+function mergeProfiles(win: Profile, other: Profile): Profile {
+  const story = { ...other.story };
+  for (const k of Object.keys(win.story)) story[k] = Math.max(story[k] || 0, win.story[k]);
+  return {
+    ...win,
+    ownedPieces: [...new Set([...win.ownedPieces, ...other.ownedPieces])],
+    ownedBoards: [...new Set([...win.ownedBoards, ...other.ownedBoards])],
+    achievements: { ...other.achievements, ...win.achievements },
+    story,
+    vitray: mergeVitrays(win.vitray, other.vitray),
+    cracks: mergeCracks(win.cracks, other.cracks),
+    updatedAt: Math.max(win.updatedAt, other.updatedAt)
+  };
+}
+
+const freshKey = (uid: string) => `cm_cloud_fresh_${uid}`;
+/** Hesap bu cihazda ilk kez açıldı ve bulut henüz okunamadı mı (uygulama kapanıp açılsa da hatırlanır) */
+export function isCloudUnread(uid: string) {
+  try {
+    return localStorage.getItem(freshKey(uid)) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+export function setCloudUnread(uid: string, v: boolean) {
+  try {
+    if (v) localStorage.setItem(freshKey(uid), '1');
+    else localStorage.removeItem(freshKey(uid));
+  } catch (e) {}
 }
 
 export function hasLocalProfile(key = GUEST_KEY) {

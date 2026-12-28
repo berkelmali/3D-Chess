@@ -6718,7 +6718,8 @@ export function initCathedralMate() {
       }
     }
     window.cathedralMate.endGameRemote = ({ result, reason }) => {
-      if (!gameActive || resultEmitted) return false;
+      // Film sırasında tahta maçın değil: biten maçın odasından gelen olaylar sahneleri durdurmasın
+      if (film || !gameActive || resultEmitted) return false;
       gameOver = true;
       emitResultOnce({ result, reason });
       return true;

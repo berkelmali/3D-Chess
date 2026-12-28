@@ -6,7 +6,7 @@ import type { Crack } from './game/cracks';
 import { translate } from './game/i18n';
 import { saveCard } from './game/victoryCard';
 import { play, panFor } from './game/sound';
-import { designVitray, drawVitrayCard, paintVitray, parseUci, replayGame, slotKey, LANCET_HULL, PENDING_KEY, ROSE_HULL, ROSE_SLOT, VITRAY_SLOTS, type VitrayEntry, type VitrayMap } from './game/vitray';
+import { designVitray, drawVitrayCard, paintVitray, parseUci, pendingVitrays, replayGame, slotKey, LANCET_HULL, PENDING_KEY, ROSE_HULL, ROSE_SLOT, VITRAY_SLOTS, type VitrayEntry, type VitrayMap } from './game/vitray';
 
 type EngineApi = {
   startGame?: (o: { color: 'w' | 'b'; level: number; cinematic: boolean; online: boolean; spectator: boolean }) => void;
@@ -64,6 +64,7 @@ export function VitrayGallery({
 }) {
   const filled = KEYS.filter((k) => map[k]);
   const pending = map[PENDING_KEY];
+  const waiting = pendingVitrays(map).length;
   const newest = filled.reduce<string | null>((a, k) => (!a || map[k].t > map[a].t ? k : a), null);
   const [selected, setSelected] = useState<string>(newest || KEYS[0]);
   const [tab, setTab] = useState(startTab);
@@ -230,7 +231,7 @@ export function VitrayGallery({
           <p>
             {moving === PENDING_KEY
               ? 'Yeni vitrayın takılacağı pencereyi seç.'
-              : `${pending.o} zaferinin vitrayı yer bekliyor. Yer seçmezsen bir sonraki zaferin vitrayı onun yerini alır.`}
+              : `${pending.o} zaferinin vitrayı yer bekliyor.${waiting > 1 ? ` Arkasında ${waiting - 1} vitray daha sırada.` : ''}`}
           </p>
           <button className="small-btn" id="btn-vitray-place" onClick={() => setMoving(moving === PENDING_KEY ? null : PENDING_KEY)}>
             {moving === PENDING_KEY ? 'Vazgeç' : 'Pencere seç'}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzePosition } from '../src/game/chessAI.js';
-import { addCracks, crackCandidates, crackPuzzle, findCracks, normalizeCracks, rightMoves, CRACK_MAX } from '../src/game/cracks.ts';
+import { addCracks, crackCandidates, crackPuzzle, findCracks, normalizeCracks, rightMoves, CRACK_MAX, mergeCracks } from '../src/game/cracks.ts';
 import { parseUci, replayGame } from '../src/game/vitray.ts';
 
 const crack = (o = {}) => ({ m: 'e2e4 e7e5 d1h5 g7g6', c: 'b', b: 'b8c6', s: 'g6', o: 'Test', t: 1, d: 0, ...o });
@@ -57,4 +57,12 @@ test('Kırık Cam: kayıt süzülür, yer dolunca önce eski onarılmış camlar
   assert.equal(next[0].m, 'yeni');
   assert.ok(!next.includes(full[9]) && next.includes(full[5]));
   assert.equal(addCracks(full, [full[0]]).length, CRACK_MAX);
+});
+
+test('Kırık Cam: iki cihazın camları birleşir, onarılan onarılmış kalır, sınır aşılmaz', () => {
+  const k = (n, d = 0) => ({ m: `e2e4 oyun${n}`, c: 'w', b: 'e2e4', s: 'x', o: 'y', t: n, d });
+  assert.deepEqual(mergeCracks([k(3), k(1)], [k(3, 9), k(2)]).map((x) => [x.t, x.d]), [[3, 9], [2, 0], [1, 0]]);
+  const many = mergeCracks(Array.from({ length: 20 }, (_, i) => k(100 - i)), Array.from({ length: 20 }, (_, i) => k(50 - i, 5)));
+  assert.equal(many.length, 24);
+  assert.equal(many.filter((x) => !x.d).length, 20);
 });
