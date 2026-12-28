@@ -33,3 +33,20 @@ test('İki cihaz: yeni kayıt geçerli olur, biriken kazanımlar birleşir', () 
   assert.deepEqual(profile.achievements, { a: 1, b: 2 });
   assert.equal(resolveProfiles({ ...local, updatedAt: 150 }, cloud, { seen: 100 }).profile.gold, 50);
 });
+
+test('Birleşen kaydı öteki cihaz fark eder, üzerine yazıp silmez', () => {
+  let cloud = P({ updatedAt: 5 });
+  const b = resolveProfiles(P({ updatedAt: 3, achievements: { b: 1 } }), cloud, { seen: 2 });
+  cloud = b.profile;
+  assert.notEqual(cloud.updatedAt, 5);
+  const a = resolveProfiles(P({ updatedAt: 6000, gold: 7 }), cloud, { seen: 5 });
+  assert.deepEqual(a.profile.achievements, { b: 1 });
+  assert.equal(a.profile.gold, 7);
+});
+
+test('Değişiklik yapmamış cihaz bulutu olduğu gibi alır, silinenler geri gelmez', () => {
+  const old = P({ updatedAt: 5, ownedPieces: ['klasik', 'buz'], achievements: { x: 1 } });
+  const reset = P({ updatedAt: 9 });
+  assert.equal(resolveProfiles(old, reset, { seen: 5 }).profile, reset);
+  assert.equal(resolveProfiles(old, P({ updatedAt: 5 }), {}).cloudWon, true);
+});

@@ -197,10 +197,15 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
 /**
  * Bu cihazın kaydı ile buluttaki kayıttan hangisinin geçerli olduğunu seçer.
  * fresh: bu cihaz bulutu henüz hiç okumadı, yerel kayıt boş başladı; saati yeni olsa da bulut kazanır.
- * seen: bu cihazın bulutta en son gördüğü updatedAt; değişmediyse araya başka cihaz girmemiştir.
+ * seen: bu cihazın bulutla en son eşitlediği updatedAt. Bulut değişmediyse yerel kayıt, yerel değişmediyse bulut
+ * olduğu gibi geçerlidir; yalnızca ikisi de değiştiyse birleştirilir (yoksa silinenler geri gelirdi).
  */
 export function resolveProfiles(local: Profile, cloud: Profile | null, o: { fresh?: boolean; seen?: number | null } = {}): { profile: Profile; cloudWon: boolean } {
-  if (!cloud || (!o.fresh && o.seen != null && cloud.updatedAt === o.seen)) return { profile: local, cloudWon: false };
+  if (!cloud) return { profile: local, cloudWon: false };
+  if (!o.fresh) {
+    if (cloud.updatedAt === o.seen) return { profile: local, cloudWon: false };
+    if (local.updatedAt === o.seen || local.updatedAt === cloud.updatedAt) return { profile: cloud, cloudWon: true };
+  }
   const cloudWon = Boolean(o.fresh) || cloud.updatedAt >= local.updatedAt;
   const [win, other] = cloudWon ? [cloud, local] : [local, cloud];
   return { profile: mergeProfiles(win, other), cloudWon };
@@ -217,7 +222,8 @@ function mergeProfiles(win: Profile, other: Profile): Profile {
     achievements: { ...other.achievements, ...win.achievements },
     story,
     vitray: mergeVitrays(win.vitray, other.vitray),
-    updatedAt: Math.max(win.updatedAt, other.updatedAt)
+    // İçerik değişti: öteki cihaz bunu kendi yazdığı kayıt sanmasın
+    updatedAt: Math.max(win.updatedAt, other.updatedAt) + 1
   };
 }
 
@@ -234,6 +240,21 @@ export function setCloudUnread(uid: string, v: boolean) {
   try {
     if (v) localStorage.setItem(freshKey(uid), '1');
     else localStorage.removeItem(freshKey(uid));
+  } catch (e) {}
+}
+
+const seenKey = (uid: string) => `cm_cloud_seen_${uid}`;
+/** Bu cihazın bulutla en son eşitlediği kaydın updatedAt değeri */
+export function getCloudSeen(uid: string): number | null {
+  try {
+    return Number(localStorage.getItem(seenKey(uid))) || null;
+  } catch (e) {
+    return null;
+  }
+}
+export function setCloudSeen(uid: string, updatedAt: number) {
+  try {
+    localStorage.setItem(seenKey(uid), String(updatedAt));
   } catch (e) {}
 }
 
