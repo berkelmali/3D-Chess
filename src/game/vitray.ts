@@ -21,8 +21,16 @@ export type VitrayMap = Record<string, VitrayEntry>;
 export const VITRAY_SLOTS = 24;
 /** Gül pencere: kendiliğinden dolmaz, oyuncu buraya en değerli maçını taşır */
 export const ROSE_SLOT = 23;
-/** Bütün pencereler doluyken gelen, yer bekleyen vitray */
+/** Bütün pencereler doluyken gelen, yer bekleyen ilk vitray; arkasındakiler "new1", "new2"… sırasında bekler */
 export const PENDING_KEY = 'new';
+export const isPending = (key: string) => /^new\d*$/.test(key);
+const queueKey = (i: number) => (i ? PENDING_KEY + i : PENDING_KEY);
+/** Yer bekleyen vitraylar, geliş sırasıyla */
+export const pendingVitrays = (map: VitrayMap) =>
+  Object.keys(map)
+    .filter(isPending)
+    .sort((a, b) => Number(a.slice(3)) - Number(b.slice(3)))
+    .map((k) => map[k]);
 const MAX_PLIES = 600;
 
 export const slotKey = (i: number) => `w${i}`;
@@ -43,7 +51,7 @@ const BACK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', '
 export function normalizeVitray(raw: unknown): VitrayMap {
   const out: VitrayMap = {};
   if (!raw || typeof raw !== 'object') return out;
-  for (const key of [...Array.from({ length: VITRAY_SLOTS }, (_, i) => slotKey(i)), PENDING_KEY]) {
+  for (const key of [...Array.from({ length: VITRAY_SLOTS }, (_, i) => slotKey(i)), ...Object.keys(raw).filter(isPending)]) {
     const v = (raw as Record<string, Partial<VitrayEntry> | undefined>)[key];
     if (!v || typeof v !== 'object' || typeof v.m !== 'string' || (v.c !== 'w' && v.c !== 'b')) continue;
     const list = v.m.split(' ');
@@ -53,17 +61,39 @@ export function normalizeVitray(raw: unknown): VitrayMap {
   return out;
 }
 
-/** Yeni vitrayı ilk boş pencereye koyar; yer yoksa bekletir */
+/** Yeni vitrayı ilk boş pencereye koyar; yer yoksa sıraya alır */
 export function addVitray(map: VitrayMap, entry: VitrayEntry): { map: VitrayMap; key: string } {
   for (let i = 0; i < ROSE_SLOT; i++) if (!map[slotKey(i)]) return { map: { ...map, [slotKey(i)]: entry }, key: slotKey(i) };
-  return { map: { ...map, [PENDING_KEY]: entry }, key: PENDING_KEY };
+  return { map: withQueue(map, [...pendingVitrays(map), entry]), key: PENDING_KEY };
 }
 
-/** Bir vitrayı başka pencereye taşır. Hedef doluysa yer değiştirirler; bekleyen vitray hedeftekinin yerine geçer. */
+function withQueue(map: VitrayMap, queue: VitrayEntry[]): VitrayMap {
+  const next = Object.fromEntries(Object.entries(map).filter(([k]) => !isPending(k)));
+  queue.forEach((e, i) => (next[queueKey(i)] = e));
+  return next;
+}
+
+/** İki cihazın vitraylarını birleştirir: win'in yerleşimi korunur, yalnızca other'da olanlar eklenir */
+export function mergeVitrays(win: VitrayMap, other: VitrayMap): VitrayMap {
+  const id = (e: VitrayEntry) => `${e.t}|${e.m}`;
+  const have = new Set(Object.values(win).map(id));
+  let next = { ...win };
+  const rest: VitrayEntry[] = [];
+  for (const [key, e] of Object.entries(other)) {
+    if (have.has(id(e))) continue;
+    if (!isPending(key) && !next[key]) next[key] = e;
+    else rest.push(e);
+  }
+  for (const e of rest.sort((a, b) => a.t - b.t)) next = addVitray(next, e).map;
+  return next;
+}
+
+/** Bir vitrayı başka pencereye taşır. Hedef doluysa yer değiştirirler; bekleyen vitray hedeftekinin yerine geçer, sıradaki öne gelir. */
 export function moveVitray(map: VitrayMap, from: string, to: string): VitrayMap {
-  if (from === to || !map[from] || to === PENDING_KEY) return map;
+  if (from === to || !map[from] || isPending(to)) return map;
   const next = { ...map, [to]: map[from] };
-  if (from !== PENDING_KEY && map[to]) next[from] = map[to];
+  if (from === PENDING_KEY) return withQueue(next, pendingVitrays(map).slice(1));
+  if (map[to]) next[from] = map[to];
   else delete next[from];
   return next;
 }

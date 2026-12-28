@@ -45,6 +45,13 @@ export function addCracks(list: Crack[], fresh: Crack[]): Crack[] {
   return next;
 }
 
+/** İki cihazın camlarını birleştirir; birinde onarılan cam onarılmış sayılır */
+export function mergeCracks(win: Crack[], other: Crack[]): Crack[] {
+  const all = win.map((k) => (k.d ? k : { ...k, d: other.find((x) => x.m === k.m)?.d || 0 }));
+  all.push(...other.filter((k) => !win.some((x) => x.m === k.m)));
+  return addCracks([], all.sort((a, b) => b.t - a.t));
+}
+
 /** Oyuncunun en pahalı hataları (rakibin en az bir hamlesinden sonra) */
 export function crackCandidates(moves: AnalyzedMove[], color: 'w' | 'b'): AnalyzedMove[] {
   const sgn = color === 'w' ? 1 : -1;
