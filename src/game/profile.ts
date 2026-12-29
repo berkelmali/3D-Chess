@@ -1,5 +1,6 @@
 // Oyuncu profili: altın, Elo puanı, istatistikler, skinler, ayarlar (bilgisayarda yerel saklanır)
 
+import { normalizeMasters } from './masters.ts';
 import { mergeCracks, normalizeCracks, type Crack } from './cracks.ts';
 import { mergeVitrays, normalizeVitray, type VitrayMap } from './vitray.ts';
 
@@ -67,6 +68,8 @@ export type Profile = {
   vitray: VitrayMap;
   /** Kırık Camlar: çözülecek ve onarılmış hatalar */
   cracks: Crack[];
+  /** Ölümsüz Maçlar: kazanılan emanet → zamanı */
+  masters: Record<string, number>;
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
   updatedAt: number;
 };
@@ -140,6 +143,7 @@ export function defaultProfile(): Profile {
     puzzles: defaultPuzzleStats(),
     vitray: {},
     cracks: [],
+    masters: {},
     updatedAt: 0
   };
 }
@@ -194,6 +198,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     puzzles: normalizePuzzles(parsed.puzzles),
     vitray: normalizeVitray(parsed.vitray),
     cracks: normalizeCracks(parsed.cracks),
+    masters: normalizeMasters(parsed.masters),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
@@ -232,6 +237,7 @@ function mergeProfiles(win: Profile, other: Profile): Profile {
     story,
     vitray: mergeVitrays(win.vitray, other.vitray),
     cracks: mergeCracks(win.cracks, other.cracks),
+    masters: { ...other.masters, ...win.masters },
     // İçerik değişti: öteki cihaz bunu kendi yazdığı kayıt sanmasın
     updatedAt: Math.max(win.updatedAt, other.updatedAt) + 1
   };

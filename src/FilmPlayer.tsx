@@ -1,7 +1,7 @@
 // Katedral Sineması: maçın dönüm noktalarını sinema kamerasıyla oynatır; oynarken videoyu da kaydeder
 import { useEffect, useRef, useState } from 'react';
 import { CLASS_INFO, type AnalyzedMove, type Cells } from './game/analysis';
-import { chance, drawCover, drawTitles, pickScenes, recordFilm, VIDEO_H, VIDEO_W, warmRecorder, type FilmTitles, type FilmVideo } from './game/film';
+import { chance, drawCover, drawTitles, pickScenes, recordFilm, VIDEO_H, VIDEO_W, warmRecorder, type FilmScene, type FilmTitles, type FilmVideo } from './game/film';
 import { panFor, play, tapAudio } from './game/sound';
 import { translate } from './game/i18n';
 import { saveBlob } from './game/victoryCard';
@@ -10,6 +10,8 @@ type Sq = { fromR: number; fromC: number; toR: number; toC: number; promotion?: 
 export type Film = {
   positions: { cells: Cells; turn: 'w' | 'b'; ep?: { r: number; c: number } | null; move: Sq }[];
   moves: AnalyzedMove[];
+  /** Verilmezse sahneler analizden seçilir */
+  scenes?: FilmScene[];
   white: string;
   black: string;
   /** Kapanış yazısı */
@@ -100,7 +102,7 @@ export function FilmPlayer({ film, lang, api, onClose, showToast }: { film: Film
       a.filmPosition?.({ cells, turn, ep });
     };
     (async () => {
-      const scenes = pickScenes(film.moves);
+      const scenes = film.scenes || pickScenes(film.moves);
       show(scenes[0].from);
       a.filmShot?.(null);
       // Kayıt, ilk sahne yüklenip kareler akmaya başlayınca açılır; yoksa videoda boş saniyeler kalır

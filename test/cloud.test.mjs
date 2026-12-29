@@ -23,11 +23,12 @@ test('Araya başka cihaz girmediyse yerel kayıt olduğu gibi yazılır', () => 
 });
 
 test('İki cihaz: yeni kayıt geçerli olur, biriken kazanımlar birleşir', () => {
-  const local = P({ gold: 10, updatedAt: 300, ownedPieces: ['klasik', 'lav'], story: { ice: 1, lava: 2 }, achievements: { a: 1 } });
-  const cloud = P({ gold: 50, updatedAt: 200, ownedPieces: ['klasik', 'buz'], story: { ice: 3 }, achievements: { b: 2 } });
+  const local = P({ gold: 10, updatedAt: 300, ownedPieces: ['klasik', 'lav'], story: { ice: 1, lava: 2 }, achievements: { a: 1 }, masters: {} });
+  const cloud = P({ gold: 50, updatedAt: 200, ownedPieces: ['klasik', 'buz'], story: { ice: 3 }, achievements: { b: 2 }, masters: { opera: 7 } });
   const { profile, cloudWon } = resolveProfiles(local, cloud, { seen: 100 });
   assert.equal(cloudWon, false);
   assert.equal(profile.gold, 10);
+  assert.deepEqual(profile.masters, { opera: 7 });
   assert.deepEqual(profile.ownedPieces, ['klasik', 'lav', 'buz']);
   assert.deepEqual(profile.story, { ice: 3, lava: 2 });
   assert.deepEqual(profile.achievements, { a: 1, b: 2 });

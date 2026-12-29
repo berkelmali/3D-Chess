@@ -1,6 +1,6 @@
 import { loadOpenings, openingAt, type OpeningName } from './game/openings';
 import { setLanguage, getLanguage } from './game/i18n';
-import { importPosition, type ImportedPosition } from './game/pgn';
+import { START_FEN, importPosition, type ImportedPosition } from './game/pgn';
 import { toFEN } from './game/chessAI.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { initCathedralMate } from './cathedralMateEngine.js';
@@ -38,6 +38,8 @@ import { CrackGlass } from './CrackList';
 import { warmRecorder } from './game/film';
 import { FilmPlayer, type Film, type FilmApi } from './FilmPlayer';
 import { addCracks, crackPuzzle, findCracks, type Crack } from './game/cracks';
+import { MasterPanel } from './MasterPanel';
+import { MASTER_LIVES, MASTER_REWARD, masterMoves, OPERA, type Master } from './game/masters';
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
@@ -190,7 +192,9 @@ const SQ = (r: number, c: number) => 'abcdefgh'[c] + (8 - r);
 
 type PuzzleCtx = {
   puzzle: Puzzle;
-  kind: 'daily' | 'practice' | 'rush' | 'crack';
+  kind: 'daily' | 'practice' | 'rush' | 'crack' | 'master';
+  /** Ölümsüz Maçlar: oynanan maç */
+  master?: Master;
   /** Kırık Cam: onarılacak cam */
   crack?: Crack;
   day: string;
@@ -200,7 +204,7 @@ type PuzzleCtx = {
   mistakes: number;
   hint: number;
   revealed: boolean;
-  status: 'play' | 'wrong' | 'correct' | 'solved' | 'revealed' | 'error';
+  status: 'play' | 'wrong' | 'correct' | 'solved' | 'revealed' | 'failed' | 'error';
   idx: number;
   reward?: number;
   note?: string;
@@ -284,7 +288,8 @@ type CathedralMateApi = {
     style?: Bot['style'] | null;
   }) => boolean;
   getVariantState?: () => { variant: string; variant960: number | null; castle: { k: number; kr: number; qr: number } | null };
-  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[]; alts?: string[] }) => boolean;
+  startPuzzle?: (o: { cells: unknown; turn: 'w' | 'b'; castling: string; ep: { r: number; c: number } | null; moves: string[]; alts?: string[]; ask?: number[]; color?: 'w' | 'b' }) => boolean;
+  puzzleStop?: () => void;
   puzzleHint?: (showTarget?: boolean) => string | null;
   puzzleReveal?: () => boolean;
   getPuzzleState?: () => { idx: number; total: number; done: boolean; next: string | null } | null;
@@ -311,6 +316,8 @@ type CathedralMateApi = {
   setAtmosphere?: (v: boolean) => void;
   setVenue?: (id: string) => string;
   setVitrays?: (map: Profile['vitray']) => void;
+  setRelics?: (won: Profile['masters']) => void;
+  focusRelic?: () => boolean;
   revealVitray?: (key: string, seconds?: number) => boolean;
   finishVitray?: () => void;
   focusVitray?: (key: string, seconds?: number, right?: number, bottom?: number) => boolean;
@@ -1029,6 +1036,10 @@ export default function App() {
   useEffect(() => {
     if (engineReady) api().setVitrays?.(profile.vitray);
   }, [engineReady, profile.vitray]);
+  // Kazanılan emanetleri katedrale koy
+  useEffect(() => {
+    if (engineReady) api().setRelics?.(profile.masters);
+  }, [engineReady, profile.masters]);
 
   // Altın sayacı animasyonu
   useEffect(() => {
@@ -1608,7 +1619,7 @@ export default function App() {
     setPz({ ...ctx, mistakes: 0, hint: 0, revealed: false, status: 'play', idx: 0 });
     setScreen('puzzle');
     screenRef.current = 'puzzle';
-    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves, alts: ctx.puzzle.alts });
+    const ok = api().startPuzzle?.({ cells: f.cells, turn: f.turn, castling: f.castling, ep: f.ep, moves: ctx.puzzle.moves, alts: ctx.puzzle.alts, ask: ctx.master?.asks.map((a) => a.ply), color: ctx.master?.color });
     if (!ok) setPz((p) => (p ? { ...p, status: 'error' } : p));
     play('start');
   };
@@ -1640,6 +1651,19 @@ export default function App() {
   const solveCrack = (crack: Crack) => {
     const puzzle = crackPuzzle(crack);
     if (puzzle) runPuzzle({ puzzle, kind: 'crack', crack, day: dayKey(), weekday: 0, replay: crack.d > 0 });
+  };
+
+  // ---- Ölümsüz Maçlar ----
+  const startMaster = (g: Master) =>
+    runPuzzle({ puzzle: { id: g.id, fen: START_FEN, moves: g.m.split(' '), rating: 0, themes: [] }, kind: 'master', master: g, day: dayKey(), weekday: 0, replay: Boolean(profileRef.current.masters[g.id]) });
+  const openMasterFilm = (g: Master) => {
+    const positions = api().getHistory?.().positions as unknown as Film['positions'];
+    const moves = masterMoves(g);
+    if (positions?.length !== moves.length) return;
+    play('click');
+    setFilm({ positions, moves, scenes: g.scenes, white: g.white, black: g.black, ending: `${g.hero} kazandı`, playerColor: g.color });
+    setScreen('film');
+    screenRef.current = 'film';
   };
 
   // ---- Taktik Zindanı ----
@@ -1724,6 +1748,7 @@ export default function App() {
     if (!u) return play('error');
     play('click');
     setPz({ ...cur, hint: cur.hint + 1 });
+    if (cur.master) return showToast('İpucu: oynaman gereken taş işaretlendi');
     showToast(cur.hint >= 1 ? 'İpucu: taş ve hedef kare işaretlendi' : 'İpucu: oynaman gereken taş işaretlendi. Tekrar basarsan hedef kare de görünür.');
   };
 
@@ -1754,6 +1779,9 @@ export default function App() {
           ? `Kusursuz çözüm! Serin ${streak} gün oldu.`
           : `Çözdün! Serin ${streak} gün oldu. Hatasız çözersen ödül iki katı.`;
       }
+    } else if (cur.master) {
+      gold = cur.replay ? 0 : MASTER_REWARD;
+      note = cur.replay ? 'Yine başardın! Emanet zaten senindi.' : `${cur.master.hero} gibi oynadın. Emanet senin: ${cur.master.relic}.`;
     } else if (cur.kind === 'crack') {
       if (!revealed && !cur.replay) {
         next.solved += 1;
@@ -1771,7 +1799,7 @@ export default function App() {
     const earned = newOnes(p, puzzleAchievements({ ...p, puzzles: next }));
     const fixed = cur.kind === 'crack' && !revealed ? cur.crack!.m : null;
     updateProfile((prev) =>
-      grant({ ...prev, gold: prev.gold + gold, puzzles: next, cracks: fixed ? prev.cracks.map((k) => (k.m === fixed && !k.d ? { ...k, d: Date.now() } : k)) : prev.cracks }, earned)
+      grant({ ...prev, gold: prev.gold + gold, puzzles: next, cracks: fixed ? prev.cracks.map((k) => (k.m === fixed && !k.d ? { ...k, d: Date.now() } : k)) : prev.cracks, masters: cur.master && !cur.replay ? { ...prev.masters, [cur.master.id]: Date.now() } : prev.masters }, earned)
     );
     const achGold = earned.reduce((n, a) => n + a.reward, 0);
     if (earned.length) showToast(`Başarım açıldı: ${earned.map((a) => `${a.icon} ${a.name}`).join(', ')} (+${achGold} altın)`);
@@ -1813,13 +1841,16 @@ export default function App() {
         return;
       }
       // oyuncunun doğru hamlesinden sonra (sıra rakipte) "Doğru!" yazar
-      setPz({ ...cur, idx: d.idx, status: d.idx % 2 === 0 ? 'correct' : 'play' });
+      const right = cur.master ? cur.master.asks.some((a) => a.ply === d.idx - 1) : d.idx % 2 === 0;
+      setPz({ ...cur, idx: d.idx, status: right ? 'correct' : 'play' });
     };
     const onWrong = () => {
       const cur = pzRef.current;
       if (screenRef.current !== 'puzzle' || !cur) return;
       play('error');
-      setPz({ ...cur, mistakes: cur.mistakes + 1, status: 'wrong' });
+      const out = Boolean(cur.master) && cur.mistakes + 1 >= MASTER_LIVES;
+      if (out) api().puzzleStop?.();
+      setPz({ ...cur, mistakes: cur.mistakes + 1, status: out ? 'failed' : 'wrong' });
       if (cur.kind === 'rush') rushWrong();
     };
     const onPzError = () => {
@@ -1981,8 +2012,9 @@ export default function App() {
     screenRef.current = 'film';
   };
   const closeFilm = () => {
-    setScreen('game');
-    screenRef.current = 'game';
+    const back = pzRef.current?.kind === 'master' && !result ? 'puzzle' : 'game';
+    setScreen(back);
+    screenRef.current = back;
   };
 
   const closeAnalysis = () => {
@@ -2857,6 +2889,10 @@ export default function App() {
             <button className="menu-btn story" id="btn-menu-story" onClick={() => openScreen('story')}>
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
+            </button>
+            <button className="menu-btn story" id="btn-menu-master" onClick={() => { play('click'); startMaster(OPERA); }}>
+              <span className="menu-btn-icon">🎭</span> Ölümsüz Maçlar
+              <span className="menu-btn-sub">{profile.masters.opera ? '✓ Opera Maçı • dürbün katedralde' : 'Opera Maçı: Morphy’nin hamlelerini bul'}</span>
             </button>
             <button className="menu-btn story" id="btn-menu-vitray" onClick={() => { setVitrayTab('wins'); openScreen('vitray'); }}>
               <span className="menu-btn-icon">❖</span> Vitray Galerisi
@@ -4154,7 +4190,23 @@ export default function App() {
         </div>
 
         {/* Bulmaca paneli */}
-        {screen === 'puzzle' && pz && (
+        {screen === 'puzzle' && pz?.master && (
+          <MasterPanel
+            game={pz.master}
+            idx={pz.idx}
+            status={pz.status}
+            mistakes={pz.mistakes}
+            hintUsed={pz.hint > 0}
+            note={pz.note}
+            reward={pz.reward}
+            onHint={onPuzzleHint}
+            onFilm={() => openMasterFilm(pz.master!)}
+            onRelic={() => { play('click'); api().focusRelic?.(); }}
+            onRestart={() => startMaster(pz.master!)}
+            onMenu={goMenu}
+          />
+        )}
+        {screen === 'puzzle' && pz && !pz.master && (
           <aside className="side-panel puzzle-panel" id="puzzle-panel">
             {pz.kind === 'rush' && rush && (
               <div className="rush-head" id="rush-head">
