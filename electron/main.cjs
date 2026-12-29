@@ -27,6 +27,8 @@ migrateLegacyUserData();
 
 // Eski / listede engellenmiş ekran kartlarında da 3D çalışsın; GPU yoksa yazılımsal çizime düşsün
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
+// İki ekran kartlı dizüstülerde Windows yavaş olanı seçiyordu
+app.commandLine.appendSwitch('force_high_performance_gpu');
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 // "app://" özel protokolü: fetch() ile yerel dosya okumayı (3D modeller) güvenle sağlar.
