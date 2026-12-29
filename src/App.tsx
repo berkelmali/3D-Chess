@@ -41,7 +41,7 @@ import { addCracks, crackPuzzle, findCracks, type Crack } from './game/cracks';
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -307,6 +307,7 @@ type CathedralMateApi = {
   setCinematicCaptures?: (v: boolean) => void;
   setAnimSpeed?: (mode: string) => void;
   setGraphicsQuality?: (q: string) => void;
+  setSmoothMode?: (v: boolean) => void;
   setAtmosphere?: (v: boolean) => void;
   setVenue?: (id: string) => string;
   setVitrays?: (map: Profile['vitray']) => void;
@@ -679,6 +680,7 @@ export default function App() {
     setVolume(profile.settings.volume);
     api().setAnimSpeed?.(profile.settings.animSpeed);
     api().setGraphicsQuality?.(profile.settings.gfx);
+    api().setSmoothMode?.(profile.settings.smooth !== false);
     api().setAtmosphere?.(profile.settings.atmosphere !== false);
     api().setVenue?.(profile.settings.venue || 'cathedral');
     setSpatialSound(profile.settings.sound3d !== false);
@@ -3543,6 +3545,13 @@ export default function App() {
                 ))}
               </div>
             </div>
+            <label className="toggle-row">
+              <span>
+                Akıcı görüntü
+                <small>Oyun yavaşlarsa 3D görüntünün çözünürlüğü kendiliğinden azalır, hızlanınca geri yükselir</small>
+              </span>
+              <input type="checkbox" id="set-smooth" checked={profile.settings.smooth !== false} onChange={(e) => setSetting('smooth', e.target.checked)} />
+            </label>
             <div className="toggle-row">
               <span>
                 Dil / Language

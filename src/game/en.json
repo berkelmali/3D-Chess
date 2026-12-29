@@ -202,6 +202,8 @@
 "Grafik kalitesi": "Graphics quality",
 "Oyun yavaşsa Orta ya da Düşük seç. Düşük gölgeleri kapatır ve çözünürlüğü azaltır.": "If the game is slow, choose Medium or Low. Low turns off shadows and lowers resolution.",
 "Yüksek": "High",
+"Akıcı görüntü": "Smooth graphics",
+"Oyun yavaşlarsa 3D görüntünün çözünürlüğü kendiliğinden azalır, hızlanınca geri yükselir": "If the game slows down, the 3D view lowers its resolution by itself and raises it again when it can",
 "Orta": "Medium",
 "Düşük": "Low",
 "3D ses": "3D sound",
