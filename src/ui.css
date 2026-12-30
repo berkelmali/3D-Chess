@@ -2905,3 +2905,10 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 /* Ölümsüz Maçlar */
 .master-ask { margin: 0; font-size: 1.05rem; line-height: 1.45; color: #f7e299; }
 .master-note { margin: 0; line-height: 1.45; color: rgba(255, 255, 255, 0.78); }
+.master-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 14px auto 0; width: 100%; max-width: 960px; }
+.master-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; border-radius: 14px; border: 1px solid rgba(232, 197, 108, 0.35); background: rgba(16, 17, 24, 0.92); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform 0.15s, border-color 0.15s; }
+.master-card:hover { transform: translateY(-2px); border-color: #f1d27a; }
+.master-card b { font-size: 1.1rem; color: #f7e299; }
+.master-card small { color: var(--muted); line-height: 1.4; }
+.master-card.won { border-color: rgba(95, 217, 138, 0.5); }
+.master-card.won .master-relic { color: #7fe0a0; }

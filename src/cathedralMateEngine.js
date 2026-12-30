@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList, gameStatus, atomicBlast, chess960BackRank } from './game/chessAI.js';
 import { createVitrayWindows } from './game/vitrayWindows.js';
-import { buildOperaRelic } from './game/relics.js';
+import { buildRelic, RELIC_IDS } from './game/relics.js';
 import { createSmoother } from './game/smooth.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
@@ -6321,21 +6321,34 @@ export function initCathedralMate() {
       setCameraForSide(playerColor);
     };
     // Emanetler: kazanılan Ölümsüz Maçlar'ın 3D nesneleri, tahtanın arkasında kaide üstünde
-    let operaRelic = null;
+    // [x, z, dönüş]: dördü beyazın, ikisi siyahın karşısında
+    const RELIC_SPOTS = {
+      opera: [2.05, -2.9, -0.45],
+      reti: [-2.05, -2.9, 0.45],
+      kingwalk: [3.1, -1.95, -0.8],
+      immortal: [-3.1, -1.95, 0.8],
+      century: [-2.05, 2.9, Math.PI - 0.45],
+      evergreen: [2.05, 2.9, Math.PI + 0.45]
+    };
+    const relics = {};
     window.cathedralMate.setRelics = (won) => {
-      if (won.opera && !operaRelic) {
-        operaRelic = buildOperaRelic(THREE);
-        operaRelic.position.set(2.05, 0, -2.9);
-        operaRelic.rotation.y = -0.45;
-        scene.add(operaRelic);
+      for (const id of RELIC_IDS) {
+        if (won[id] && !relics[id]) {
+          const [x, z, ry] = RELIC_SPOTS[id];
+          relics[id] = buildRelic(THREE, id);
+          relics[id].position.set(x, 0, z);
+          relics[id].rotation.y = ry;
+          scene.add(relics[id]);
+        }
+        if (relics[id]) relics[id].visible = Boolean(won[id]);
       }
-      if (operaRelic) operaRelic.visible = Boolean(won.opera);
       renderer.shadowMap.needsUpdate = true;
     };
-    window.cathedralMate.focusRelic = (seconds = 1.8) => {
-      if (!operaRelic) return false;
-      const target = operaRelic.localToWorld(new THREE.Vector3(0, 0.86, 0));
-      const pos = operaRelic.localToWorld(new THREE.Vector3(-0.3, 1.4, 1.75));
+    window.cathedralMate.focusRelic = (id, seconds = 1.8) => {
+      const relic = relics[id];
+      if (!relic) return false;
+      const target = relic.localToWorld(new THREE.Vector3(0, 0.9, 0));
+      const pos = relic.localToWorld(new THREE.Vector3(-0.3, 1.45, 1.85));
       clearCheckmateSequence();
       orbitControls.autoRotate = false;
       smoothCameraTo(pos, target, seconds);
@@ -6432,7 +6445,8 @@ export function initCathedralMate() {
         if (tt && getAllLegalMoves(currentTurn).length > 0) tt.textContent = 'Bulmaca tamamlandı';
         return;
       }
-      if (!puzzleAsks() && !puzzle.revealing) puzzleTimer = setTimeout(playPuzzleAuto, 520);
+      // Ölümsüz Maçlar'da sorular arasındaki hamleler çok; daha az beklenir
+      if (!puzzleAsks() && !puzzle.revealing) puzzleTimer = setTimeout(playPuzzleAuto, puzzle.ask ? 160 : 520);
     }
     /**
      * Bulmacayı başlatır. cells: 8x8 taş dizisi, turn: ilk hamleyi yapacak (rakip) taraf,

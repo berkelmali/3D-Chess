@@ -39,7 +39,7 @@ import { warmRecorder } from './game/film';
 import { FilmPlayer, type Film, type FilmApi } from './FilmPlayer';
 import { addCracks, crackPuzzle, findCracks, type Crack } from './game/cracks';
 import { MasterPanel } from './MasterPanel';
-import { MASTER_LIVES, MASTER_REWARD, masterMoves, OPERA, type Master } from './game/masters';
+import { MASTER_LIVES, MASTER_REWARD, masterMoves, MASTERS, type Master } from './game/masters';
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
@@ -174,7 +174,7 @@ import {
 } from './game/puzzles';
 import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray' | 'film';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray' | 'film' | 'masters';
 
 type SpellId = 'freeze' | 'shield' | 'revive';
 type DuelState = {
@@ -322,7 +322,7 @@ type CathedralMateApi = {
   setVenue?: (id: string) => string;
   setVitrays?: (map: Profile['vitray']) => void;
   setRelics?: (won: Profile['masters']) => void;
-  focusRelic?: () => boolean;
+  focusRelic?: (id: string) => boolean;
   revealVitray?: (key: string, seconds?: number) => boolean;
   finishVitray?: () => void;
   focusVitray?: (key: string, seconds?: number, right?: number, bottom?: number) => boolean;
@@ -1665,7 +1665,7 @@ export default function App() {
 
   // ---- Ölümsüz Maçlar ----
   const startMaster = (g: Master) =>
-    runPuzzle({ puzzle: { id: g.id, fen: START_FEN, moves: g.m.split(' '), rating: 0, themes: [] }, kind: 'master', master: g, day: dayKey(), weekday: 0, replay: Boolean(profileRef.current.masters[g.id]) });
+    runPuzzle({ puzzle: { id: g.id, fen: START_FEN, moves: g.m.split(' '), alts: g.alts, rating: 0, themes: [] }, kind: 'master', master: g, day: dayKey(), weekday: 0, replay: Boolean(profileRef.current.masters[g.id]) });
   const openMasterFilm = (g: Master) => {
     const positions = api().getHistory?.().positions as unknown as Film['positions'];
     const moves = masterMoves(g);
@@ -2915,9 +2915,9 @@ export default function App() {
               <span className="menu-btn-icon">📖</span> Hikâye Modu
               <span className="menu-btn-sub">Dört Diyarın Ustası</span>
             </button>
-            <button className="menu-btn story" id="btn-menu-master" onClick={() => { play('click'); startMaster(OPERA); }}>
+            <button className="menu-btn story" id="btn-menu-master" onClick={() => openScreen('masters')}>
               <span className="menu-btn-icon">🎭</span> Ölümsüz Maçlar
-              <span className="menu-btn-sub">{profile.masters.opera ? '✓ Opera Maçı • dürbün katedralde' : 'Opera Maçı: Morphy’nin hamlelerini bul'}</span>
+              <span className="menu-btn-sub">{`Ustanın hamlesini bul • ${Object.keys(profile.masters).length}/${MASTERS.length} emanet`}</span>
             </button>
             <button className="menu-btn story" id="btn-menu-vitray" onClick={() => { setVitrayTab('wins'); openScreen('vitray'); }}>
               <span className="menu-btn-icon">❖</span> Vitray Galerisi
@@ -3973,6 +3973,33 @@ export default function App() {
         </div>
       )}
 
+      {/* ÖLÜMSÜZ MAÇLAR */}
+      {screen === 'masters' && (
+        <div className="page narrow" id="masters-screen">
+          <div className="page-header">
+            <button className="back-btn" onClick={goMenu}>
+              ← Geri
+            </button>
+            <h1>Ölümsüz Maçlar</h1>
+          </div>
+          <div className="card">
+            <p className="muted">Ünlü bir maçta ustanın yerine otur ve dönüm noktalarında onun hamlesini bul. Kazandığın her emanet katedralde durur.</p>
+          </div>
+          <div className="master-list">
+            {MASTERS.map((g) => (
+              <button key={g.id} className={`master-card ${profile.masters[g.id] ? 'won' : ''}`} id={`master-${g.id}`} onClick={() => { play('click'); startMaster(g); }}>
+                <b>{g.title}</b>
+                <small>{g.when}</small>
+                <span className="master-players">
+                  <span>{g.white}</span> – <span>{g.black}</span>
+                </span>
+                <small className="master-relic">{profile.masters[g.id] ? `✓ Emanet senin: ${g.relic}` : `${g.asks.length} soru • ${MASTER_REWARD} altın ve ${g.relic}`}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* KATEDRAL SİNEMASI */}
       {screen === 'film' && film && (
         <FilmPlayer film={film} lang={profile.settings.lang} api={api as () => FilmApi} onClose={closeFilm} showToast={showToast} />
@@ -4254,7 +4281,7 @@ export default function App() {
             reward={pz.reward}
             onHint={onPuzzleHint}
             onFilm={() => openMasterFilm(pz.master!)}
-            onRelic={() => { play('click'); api().focusRelic?.(); }}
+            onRelic={() => { play('click'); api().focusRelic?.(pz.master!.id); }}
             onRestart={() => startMaster(pz.master!)}
             onMenu={goMenu}
           />

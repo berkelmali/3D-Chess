@@ -19,6 +19,7 @@ test('Ölümsüz Maçlar: hamleler kurallı, notasyon doğru, sorular ustanın h
     assert.equal(masterMoves(g).length, uci.length);
     for (const a of g.asks) assert.equal(a.ply % 2 === 0 ? 'w' : 'b', g.color);
     assert.equal(g.asks.at(-1).ply, uci.length - 1);
+    for (const u of g.alts || []) assert.ok(replayGame({ m: [...uci.slice(0, -1), u].join(' '), c: g.color })?.mate, u);
     for (const s of g.scenes) assert.ok(s.from + s.count <= uci.length);
   }
 });
