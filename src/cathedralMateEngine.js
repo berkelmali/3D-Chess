@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList, gameStatus, atomicBlast, chess960BackRank } from './game/chessAI.js';
 import { createVitrayWindows } from './game/vitrayWindows.js';
+import { buildOperaRelic } from './game/relics.js';
 import { createSmoother } from './game/smooth.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
@@ -1536,7 +1537,9 @@ export function initCathedralMate() {
     let spectatorMode = false;    // online izleyici: tahtaya dokunulamaz
     let onlineMode = false;       // online maç: bot yok, rakip hamleleri ağdan gelir
     // Bulmaca modu: çözüm hamleleri (UCI), sıradaki hamle sırası; rakip hamleleri otomatik oynanır
-    let puzzle = null;            // { moves: string[], idx: number, done: boolean }
+    let puzzle = null;            // { moves: string[], idx: number, done: boolean, ask: number[] | null }
+    // Sıradaki bulmaca hamlesini oyuncu mu yapar: bulmacada tek sıralılar, Ölümsüz Maçlar'da yalnızca sorulanlar
+    const puzzleAsks = () => (puzzle.ask ? puzzle.ask.includes(puzzle.idx) : puzzle.idx % 2 === 1);
     let puzzleTimer = null;
     const remoteMoveQueue = [];
 
@@ -2980,7 +2983,7 @@ export function initCathedralMate() {
 
       // Bulmaca: oyuncunun hamlesi çözümle aynı olmalı (ya da doğrudan mat etmeli)
       if (puzzle && !options.puzzleAuto) {
-        if (puzzle.done || piece.color !== playerColor || puzzle.idx % 2 === 0) return false;
+        if (puzzle.done || piece.color !== playerColor || !puzzleAsks()) return false;
         const want = puzzle.moves[puzzle.idx];
         const promoLetter = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n' };
         const isPromo = piece.type === 'pawn' && (toR === 0 || toR === 7);
@@ -6317,6 +6320,27 @@ export function initCathedralMate() {
       camera.clearViewOffset();
       setCameraForSide(playerColor);
     };
+    // Emanetler: kazanılan Ölümsüz Maçlar'ın 3D nesneleri, tahtanın arkasında kaide üstünde
+    let operaRelic = null;
+    window.cathedralMate.setRelics = (won) => {
+      if (won.opera && !operaRelic) {
+        operaRelic = buildOperaRelic(THREE);
+        operaRelic.position.set(2.05, 0, -2.9);
+        operaRelic.rotation.y = -0.45;
+        scene.add(operaRelic);
+      }
+      if (operaRelic) operaRelic.visible = Boolean(won.opera);
+      renderer.shadowMap.needsUpdate = true;
+    };
+    window.cathedralMate.focusRelic = (seconds = 1.8) => {
+      if (!operaRelic) return false;
+      const target = operaRelic.localToWorld(new THREE.Vector3(0, 0.86, 0));
+      const pos = operaRelic.localToWorld(new THREE.Vector3(-0.3, 1.4, 1.75));
+      clearCheckmateSequence();
+      orbitControls.autoRotate = false;
+      smoothCameraTo(pos, target, seconds);
+      return true;
+    };
     window.cathedralMate.getVitrayState = () => (vitrayWindows ? vitrayWindows.state() : null);
 
     window.cathedralMate.resign = () => {
@@ -6380,7 +6404,7 @@ export function initCathedralMate() {
     }
     function playPuzzleAuto() {
       puzzleTimer = null;
-      if (!puzzle || puzzle.done || puzzle.idx % 2 !== 0) return;
+      if (!puzzle || puzzle.done || puzzleAsks()) return;
       // Hamle, süren kamera geçişini keser: yavaş cihazda önce kameranın tahtaya varması beklenir
       if (isAnimatingMove || activeCamTransition) {
         puzzleTimer = setTimeout(playPuzzleAuto, 120);
@@ -6408,14 +6432,15 @@ export function initCathedralMate() {
         if (tt && getAllLegalMoves(currentTurn).length > 0) tt.textContent = 'Bulmaca tamamlandı';
         return;
       }
-      if (puzzle.idx % 2 === 0 && !puzzle.revealing) puzzleTimer = setTimeout(playPuzzleAuto, 520);
+      if (!puzzleAsks() && !puzzle.revealing) puzzleTimer = setTimeout(playPuzzleAuto, 520);
     }
     /**
      * Bulmacayı başlatır. cells: 8x8 taş dizisi, turn: ilk hamleyi yapacak (rakip) taraf,
      * castling: 'KQkq' biçimi, ep: geçerken alma karesi ya da null, moves: UCI çözüm (ilk hamle rakibin),
-     * alts: son hamlede kabul edilen denk hamleler.
+     * alts: son hamlede kabul edilen denk hamleler. ask: verilirse yalnızca bu sıradaki hamleler oyuncudan istenir,
+     * color o zaman oyuncunun rengidir.
      */
-    window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves, alts = [] }) => {
+    window.cathedralMate.startPuzzle = ({ cells, turn, castling = '', ep = null, moves, alts = [], ask = null, color = null }) => {
       if (!Array.isArray(moves) || moves.length < 2) return false;
       stopPuzzle();
       duelMode = false;
@@ -6435,10 +6460,10 @@ export function initCathedralMate() {
       orbitControls.autoRotate = false;
       activeMoveTweens.length = 0;
       isAnimatingMove = false;
-      playerColor = turn === 'w' ? 'b' : 'w';
+      playerColor = color || (turn === 'w' ? 'b' : 'w');
       gameActive = true;
       camera.clearViewOffset();
-      puzzle = { moves: moves.slice(), alts, idx: 0, done: false, revealing: false };
+      puzzle = { moves: moves.slice(), alts, idx: 0, done: false, revealing: false, ask };
       resetChessBoard(true, false);
       clearAllPieces();
       for (let r = 0; r < 8; r++) {
@@ -6515,7 +6540,7 @@ export function initCathedralMate() {
     };
     // İpucu: sıradaki çözüm hamlesinin taşı ve hedefi
     window.cathedralMate.puzzleHint = (showTarget = false) => {
-      if (!puzzle || puzzle.done || puzzle.idx % 2 === 0 || isAnimatingMove) return null;
+      if (!puzzle || puzzle.done || !puzzleAsks() || isAnimatingMove) return null;
       const u = puzzle.moves[puzzle.idx];
       const a = uciSq(u.slice(0, 2));
       const b = uciSq(u.slice(2, 4));
@@ -6548,6 +6573,10 @@ export function initCathedralMate() {
       if (puzzleTimer) clearTimeout(puzzleTimer);
       step();
       return true;
+    };
+    // Haklar bitti: tahta olduğu gibi kalır, hamle kabul edilmez
+    window.cathedralMate.puzzleStop = () => {
+      if (puzzle) puzzle.done = true;
     };
     window.cathedralMate.getPuzzleState = () => (puzzle ? { idx: puzzle.idx, total: puzzle.moves.length, done: puzzle.done, next: puzzle.done ? null : puzzle.moves[puzzle.idx] } : null);
     // Büyücü Düellosu arayüzü: büyü seç (hedef kareler parlar), tahtada hedefe tıkla
@@ -6636,7 +6665,8 @@ export function initCathedralMate() {
       film = null;
     }
     window.cathedralMate.filmBegin = () => {
-      if (film || puzzle || isAnimatingMove) return false;
+      if (film || (puzzle && !puzzle.done) || isAnimatingMove) return false;
+      stopPuzzle();
       film = {
         saved: {
           snap: captureBoardSnapshot(), moveHistory, positionKeys, halfmoveHistory, halfmoveClock, resultEmitted,

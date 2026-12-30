@@ -202,6 +202,31 @@
 "Grafik kalitesi": "Graphics quality",
 "Oyun yavaşsa Orta ya da Düşük seç. Düşük gölgeleri kapatır ve çözünürlüğü azaltır.": "If the game is slow, choose Medium or Low. Low turns off shadows and lowers resolution.",
 "Yüksek": "High",
+"Beyaz: Paul Morphy": "White: Paul Morphy",
+"Ölümsüz Maçlar": "Immortal Games",
+"✓ Opera Maçı • dürbün katedralde": "✓ Opera Game • the glasses are in the cathedral",
+"Opera Maçı: Morphy’nin hamlelerini bul": "Opera Game: find Morphy's moves",
+"Opera Maçı": "The Opera Game",
+"Brunswick Dükü ve Kont Isouard": "Duke of Brunswick and Count Isouard",
+"altın opera dürbünü": "golden opera glasses",
+"Tek hamleyle iki zayıf noktaya birden saldır.": "Attack two weak points with one move.",
+"Vezir hem f7 hem b7 piyonuna bakıyor. Siyah ikisini birden koruyamaz.": "The queen eyes both the f7 and b7 pawns. Black cannot protect both.",
+"Siyahın piyonu filine saldırıyor. Morphy geri çekilmedi, bir taş feda etti.": "Black's pawn attacks your bishop. Morphy did not retreat; he sacrificed a piece.",
+"At feda edildi. Siyahın şahı ortada kaldı, hatlar açılıyor.": "The knight is sacrificed. Black's king is stuck in the centre and lines are opening.",
+"d7 atı açmazda. Tek hamleyle hem şahını güvene al hem yeni bir taşı saldırıya kat.": "The knight on d7 is pinned. In one move, make your king safe and bring a new piece into the attack.",
+"Uzun rok: şah güvende, kale d hattında.": "Long castling: the king is safe and the rook is on the d-file.",
+"Saldırıyı durdurma. Koruyan taşı ortadan kaldır.": "Keep attacking. Remove the defender.",
+"Kale de feda edildi. Öteki kale onun yerini alacak.": "The rook is sacrificed too. The other rook will take its place.",
+"Bir sonraki hamle mat olabilir. Bunun için en değerli taşını ver.": "The next move can be mate. Give up your most valuable piece for it.",
+"Vezir fedası! At veziri almak zorunda ve d8 karesi açılıyor.": "A queen sacrifice! The knight must take, and the d8 square opens.",
+"Maçı bitir.": "Finish the game.",
+"Mat. Morphy’nin tahtada yalnızca bir kalesi ve bir fili kaldı, ama ikisi yetti.": "Mate. Morphy had only one rook and one bishop left, and they were enough.",
+"Bu maç yüklenemedi.": "This game could not be loaded.",
+"Sıra sende. Ustanın hamlesini bul.": "Your turn. Find the master's move.",
+"Maç oynanıyor…": "The game is being played…",
+"Emaneti Gör": "See the Relic",
+"İpucu: oynaman gereken taş işaretlendi": "Hint: the piece to move is marked",
+"Yine başardın! Emanet zaten senindi.": "You did it again! The relic was already yours.",
 "Akıcı görüntü": "Smooth graphics",
 "Oyun yavaşlarsa 3D görüntünün çözünürlüğü kendiliğinden azalır, hızlanınca geri yükselir": "If the game slows down, the 3D view lowers its resolution by itself and raises it again when it can",
 "Orta": "Medium",
@@ -833,6 +858,34 @@
 "Film hazırlanıyor…": "Preparing the film…"
 },
 "patterns": [
+[
+"Ölümsüz Maçlar • {1}",
+"Immortal Games • {1}"
+],
+[
+"Beyaz: {1}",
+"White: {1}"
+],
+[
+"Siyah: {1}",
+"Black: {1}"
+],
+[
+"Hakların bitti. Baştan başla, {1} gibi düşün.",
+"You are out of tries. Start again and think like {1}."
+],
+[
+"{1} başka oynadı. Tekrar dene.",
+"{1} played something else. Try again."
+],
+[
+"{1} gibi oynadın. Emanet senin: {2}.",
+"You played like {1}. The relic is yours: {2}."
+],
+[
+"{1} hak kaldı",
+"{1} tries left"
+],
 [
 "{1}: kazanma şansı %{2} → %{3}",
 "{1}: win chance {2}% → {3}%"

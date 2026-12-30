@@ -2521,7 +2521,7 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
   border: 1px solid var(--line);
 }
 .pz-status.correct, .pz-status.solved { background: rgba(129, 182, 76, 0.16); border-color: rgba(129, 182, 76, 0.5); color: #cfe9b4; }
-.pz-status.wrong, .pz-status.error { background: rgba(230, 57, 70, 0.16); border-color: rgba(230, 57, 70, 0.5); color: #ffc2c7; animation: pz-shake 0.35s; }
+.pz-status.wrong, .pz-status.error, .pz-status.failed { background: rgba(230, 57, 70, 0.16); border-color: rgba(230, 57, 70, 0.5); color: #ffc2c7; animation: pz-shake 0.35s; }
 .pz-status.revealed { background: rgba(78, 168, 222, 0.14); border-color: rgba(78, 168, 222, 0.45); }
 @keyframes pz-shake {
   0%, 100% { transform: translateX(0); }
@@ -2901,3 +2901,7 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .vitray-ceremony-title { font-family: Georgia, serif; font-size: 2.1rem; color: var(--gold-bright); }
 .vitray-ceremony small { color: #c3c8d2; font-size: 0.95rem; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .vitray-gallery, .vitray-ceremony { animation: none; } .vitray-slot { transition: none; } }
+
+/* Ölümsüz Maçlar */
+.master-ask { margin: 0; font-size: 1.05rem; line-height: 1.45; color: #f7e299; }
+.master-note { margin: 0; line-height: 1.45; color: rgba(255, 255, 255, 0.78); }
