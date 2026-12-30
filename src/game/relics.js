@@ -1,6 +1,8 @@
 // Emanetler: Ölümsüz Maçlar'ı tamamlayınca katedralde kaide üstünde duran 3D nesneler.
 // Ölçüler sahne birimindedir (metre); +Y yukarı, ön yüz +Z, taban y = 0.
 
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
 const PLINTH = { w: 0.5, h: 0.92, cap: 0.58 };
 const GLASS = {
   gap: 0.098, // iki borunun merkezden uzaklığı
@@ -410,12 +412,42 @@ const RELICS = {
 };
 export const RELIC_IDS = Object.keys(RELICS);
 
+/** Aynı malzemeli parçaları tek çizimde toplar: emanet onlarca yerine birkaç çizim olur */
+function flatten(THREE, root) {
+  root.updateMatrixWorld(true);
+  const byMat = new Map();
+  const m4 = new THREE.Matrix4();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const src = o.geometry.index ? o.geometry : mergeVertices(o.geometry);
+    const list = byMat.get(o.material) || [];
+    byMat.set(o.material, list);
+    for (let i = 0; i < (o.isInstancedMesh ? o.count : 1); i++) {
+      const g = src.clone();
+      if (o.isInstancedMesh) {
+        o.getMatrixAt(i, m4);
+        g.applyMatrix4(m4);
+      }
+      list.push(g.applyMatrix4(o.matrixWorld));
+    }
+  });
+  const out = new THREE.Group();
+  out.name = root.name;
+  for (const [mat, list] of byMat) {
+    const m = add(THREE, out, 'part', mergeGeometries(list), mat);
+    m.castShadow = !mat.transparent;
+    if (mat.transparent) m.renderOrder = 2;
+  }
+  return out;
+}
+
+let shared = null;
 export function buildRelic(THREE, id) {
-  const M = materials(THREE);
+  const M = (shared ||= materials(THREE));
   const [top, bottom, make] = RELICS[id];
   const root = buildStand(THREE, M, id, top, bottom, id === 'opera');
   const item = make(THREE, M);
   if (id !== 'opera') item.position.y = CUSHION_TOP - 0.002;
   root.add(item);
-  return root;
+  return flatten(THREE, root);
 }
