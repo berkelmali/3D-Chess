@@ -227,6 +227,14 @@
 "Emaneti Gör": "See the Relic",
 "İpucu: oynaman gereken taş işaretlendi": "Hint: the piece to move is marked",
 "Yine başardın! Emanet zaten senindi.": "You did it again! The relic was already yours.",
+"Günün Seferi": "Daily Run",
+"Herkese aynı 3 maç, günde bir kez": "The same 3 matches for everyone, once a day",
+"Bugün bütün oyuncular aynı üç rakiple, aynı hediye rünle ve aynı rün teklifleriyle oynar. Günde bir hakkın var: yenilgi, beraberlik ya da maçtan çıkmak seferi bitirir. Yarın yeni bir sefer gelir.": "Today every player faces the same three opponents with the same gift rune and the same rune offers. You get one try a day: a loss, a draw or leaving a match ends the run. A new run arrives tomorrow.",
+"Yarın yeni bir sefer seni bekliyor.": "A new run awaits you tomorrow.",
+"Sonucu Kopyala": "Copy Result",
+"Günün Seferine Başla": "Start the Daily Run",
+"Sonuç kopyalandı": "Result copied",
+"Kopyalanamadı": "Could not copy",
 "Akıcı görüntü": "Smooth graphics",
 "Oyun yavaşlarsa 3D görüntünün çözünürlüğü kendiliğinden azalır, hızlanınca geri yükselir": "If the game slows down, the 3D view lowers its resolution by itself and raises it again when it can",
 "Orta": "Medium",
@@ -858,6 +866,22 @@
 "Film hazırlanıyor…": "Preparing the film…"
 },
 "patterns": [
+[
+"Bugün: {1}/{2} zafer",
+"Today: {1}/{2} wins"
+],
+[
+"Bugünkü sonucun: {1}/{2} zafer",
+"Your result today: {1}/{2} wins"
+],
+[
+"Üç maçı da kazanan {1} altın bonus alır.",
+"Win all three matches for {1} bonus gold."
+],
+[
+"Günün Seferi: {1}. maç / {2}{3}",
+"Daily Run: match {1} / {2}{3}"
+],
 [
 "Ölümsüz Maçlar • {1}",
 "Immortal Games • {1}"

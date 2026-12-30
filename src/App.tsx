@@ -43,7 +43,7 @@ import { MASTER_LIVES, MASTER_REWARD, masterMoves, OPERA, type Master } from './
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -132,6 +132,11 @@ import {
   RUNES,
   SEAL_ROUNDS,
   SEAL_FINAL_BONUS,
+  DAILY_ROUNDS,
+  DAILY_BONUS,
+  dailyRun,
+  runRounds,
+  runBonus,
   loadRun,
   saveRun,
   newRun,
@@ -453,6 +458,13 @@ export default function App() {
   const [mpView, setMpView] = useState<'home' | 'waiting' | 'searching'>('home');
   // Katedral Mührü (roguelike sefer)
   const [sealRun, setSealRun] = useState<SealRun | null>(() => loadRun());
+  // Günün Seferi ayrı kaydedilir, uzun seferle aynı anda sürebilir
+  const [dailySealRun, setDailySealRun] = useState<SealRun | null>(() => loadRun(true));
+  const [sealDaily, setSealDaily] = useState(false);
+  const putRun = (r: SealRun | null, daily: boolean) => {
+    saveRun(r, daily);
+    (daily ? setDailySealRun : setSealRun)(r);
+  };
   const sealPendingRef = useRef<SealRun | null>(null);
   const sealMatchRef = useRef<SealRun | null>(null);
   const [sealHintsLeft, setSealHintsLeft] = useState(0);
@@ -835,25 +847,23 @@ export default function App() {
         if (outcome === 'win') {
           gold = sealGold(seal, seal.round);
           const next: SealRun = { ...seal, round: seal.round + 1, gold: seal.gold + gold, offer: null };
-          if (next.round >= SEAL_ROUNDS) {
+          if (next.round >= runRounds(seal)) {
             sealDone = true;
-            gold += SEAL_FINAL_BONUS;
-            saveRun(null);
-            setSealRun(null);
-            sealNote = `Mühür kırıldı! ${SEAL_ROUNDS} maçın hepsini kazandın. Sefer bonusu: ${SEAL_FINAL_BONUS} altın.`;
+            gold += runBonus(seal);
+            putRun(null, Boolean(seal.day));
+            sealNote = `Mühür kırıldı! ${runRounds(seal)} maçın hepsini kazandın. Sefer bonusu: ${runBonus(seal)} altın.`;
           } else {
             next.offer = offerRunes(next);
-            saveRun(next);
-            setSealRun(next);
+            putRun(next, Boolean(seal.day));
             sealNote = `${seal.round + 1}. maç kazanıldı. Sıradaki maçtan önce yeni bir rün seç.`;
           }
         } else {
-          saveRun(null);
-          setSealRun(null);
+          putRun(null, Boolean(seal.day));
           sealNote = `Sefer ${seal.round + 1}. maçta sona erdi. ${seal.round} zafer, toplam ${seal.gold} altın.`;
         }
         const wins = seal.round + (outcome === 'win' ? 1 : 0);
-        updateProfile((prev) => ({
+        if (seal.day) updateProfile((prev) => (prev.dailySeal?.day === seal.day ? { ...prev, dailySeal: { day: prev.dailySeal!.day, wins } } : prev));
+        else updateProfile((prev) => ({
           ...prev,
           seal: {
             best: Math.max(prev.seal?.best || 0, wins),
@@ -913,7 +923,7 @@ export default function App() {
           .concat(['chess960', 'koth', 'atomic', 'fog'].includes(modeOnRef.current) && outcome === 'win' && b.id !== 'hotseat' ? ['variant-win'] : [])
           .filter((id) => !(assisted && skillIds.has(id)) && !(shortOnline && (id === 'first-win' || id === 'online-win')))
           .filter(() => !custom)
-          .concat(sealDone ? ['seal-run'] : [])
+          .concat(sealDone && !seal?.day ? ['seal-run'] : [])
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
       // Zafer Vitrayı: standart satrançta kazanılan maç katedralin penceresine takılır
@@ -954,7 +964,7 @@ export default function App() {
         storyNote: sealNote || storyNote,
         ratingDelta: newRating - p.rating,
         newRating,
-        firstWin: firstWin && !online,
+        firstWin: firstWin && !online && !seal,
         assisted,
         achievements: earned,
         vitray: vitray?.key
@@ -1527,7 +1537,7 @@ export default function App() {
     play('start');
     if (sealMatchRef.current) {
       const sr = sealMatchRef.current;
-      showToast(`Katedral Mührü: ${sr.round + 1}. maç / ${SEAL_ROUNDS}${sr.runes.length ? ` • ${sr.runes.length} rün` : ''}`);
+      showToast(`${sr.day ? 'Günün Seferi' : 'Katedral Mührü'}: ${sr.round + 1}. maç / ${runRounds(sr)}${sr.runes.length ? ` • ${sr.runes.length} rün` : ''}`);
     } else if (customRef.current) showToast(customRef.current.source === 'pgn' ? `PGN yüklendi: ${customRef.current.plies} yarım hamleden sonra devam` : 'FEN pozisyonu yüklendi');
     if (mode !== 'classic' && mode !== 'duel') {
       const vs = api().getVariantState?.();
@@ -2452,29 +2462,40 @@ export default function App() {
     mod.acceptTakeback(sess.code, from, ply).catch(() => showToast('Geri alma uygulanamadı'));
   };
 
-  // Katedral Mührü eylemleri
+  // Katedral Mührü eylemleri. Günün Seferi yalnızca bugünün ve bu profilin kaydıysa sürer
+  const sealDay = dayKey();
+  const dailyPlayed = profile.dailySeal?.day === sealDay ? profile.dailySeal : null;
+  const curRun = !sealDaily ? sealRun : dailyPlayed && dailySealRun?.day === sealDay ? dailySealRun : null;
   const sealNew = () => {
     play('click');
-    const r = newRun();
-    saveRun(r);
-    setSealRun(r);
+    putRun(newRun(), false);
+  };
+  const dailyNew = () => {
+    if (dailyPlayed) return;
+    play('click');
+    putRun(dailyRun(sealDay), true);
+    updateProfile((prev) => ({ ...prev, dailySeal: { day: sealDay, wins: 0 } }));
+  };
+  const shareDaily = async () => {
+    const w = dailyPlayed?.wins || 0;
+    const line = '🟩'.repeat(w) + '⬛'.repeat(DAILY_ROUNDS - w);
+    showToast((await copyText(`Cathedral Mate • ${profile.settings.lang === 'en' ? 'Daily Run' : 'Günün Seferi'} ${sealDay}\n${line} ${w}/${DAILY_ROUNDS}`)) ? 'Sonuç kopyalandı' : 'Kopyalanamadı');
   };
   const sealPick = (id: RuneId) => {
-    const r = sealRun;
+    const r = curRun;
     if (!r || !r.offer || !r.offer.includes(id)) return;
     play('coin');
     const next: SealRun = { ...r, runes: [...r.runes, id], offer: null };
-    saveRun(next);
-    setSealRun(next);
+    putRun(next, Boolean(r.day));
   };
   const sealStart = () => {
-    const r = sealRun;
+    const r = curRun;
     if (!r || r.offer) return;
-    const b0 = BOTS[sealBotIndex(r.round)];
+    const b0 = BOTS[sealBotIndex(r.round, r)];
     const b: Bot = { ...b0, level: sealThinkLevel(r, b0.level) };
     // maç başlarken sefer "maçta" olarak kaydedilir: oyun kapanırsa ya da maçtan çıkılırsa sefer biter
     const inMatch = { ...r, inMatch: true };
-    saveRun(inMatch);
+    saveRun(inMatch, Boolean(r.day));
     sealPendingRef.current = r;
     startGame(b, 'w', false, null, sealPosition(r));
   };
@@ -2879,7 +2900,11 @@ export default function App() {
                 3 dakika, 3 can, giderek zorlaşan bulmacalar{profile.puzzles?.rushBest ? ` • En iyi: ${profile.puzzles.rushBest}` : ''}
               </span>
             </button>
-            <button className="menu-btn story" id="btn-menu-seal" onClick={() => openScreen('seal')}>
+            <button className="menu-btn puzzle" id="btn-menu-daily-seal" onClick={() => { setSealDaily(true); openScreen('seal'); }}>
+              <span className="menu-btn-icon">🗝</span> Günün Seferi
+              <span className="menu-btn-sub">{dailyPlayed ? `Bugün: ${dailyPlayed.wins}/${DAILY_ROUNDS} zafer` : 'Herkese aynı 3 maç, günde bir kez'}</span>
+            </button>
+            <button className="menu-btn story" id="btn-menu-seal" onClick={() => { setSealDaily(false); openScreen('seal'); }}>
               <span className="menu-btn-icon">🔏</span> Katedral Mührü
               <span className="menu-btn-sub">
                 {sealRun ? `Süren sefer: ${sealRun.round + 1}. maç • ${sealRun.runes.length} rün` : '6 maçlık sefer, her zaferde bir rün'}
@@ -3818,8 +3843,17 @@ export default function App() {
             <button className="back-btn" onClick={goMenu}>
               ← Geri
             </button>
-            <h1>Katedral Mührü</h1>
+            <h1>{sealDaily ? 'Günün Seferi' : 'Katedral Mührü'}</h1>
           </div>
+          {sealDaily ? (
+            <div className="card seal-intro">
+              <p>
+                Bugün bütün oyuncular aynı üç rakiple, aynı hediye rünle ve aynı rün teklifleriyle oynar. Günde bir hakkın var: yenilgi, beraberlik ya
+                da maçtan çıkmak seferi bitirir. Yarın yeni bir sefer gelir.
+              </p>
+              <div className="seal-stats">{`Üç maçı da kazanan ${DAILY_BONUS} altın bonus alır.`}</div>
+            </div>
+          ) : (
           <div className="card seal-intro">
             <p>
               Beyaz taşlarla {SEAL_ROUNDS} botu sırayla yenmeye çalış. Her maçtan önce üç ründen birini seçersin; rünler sefer boyunca birikir. Bir
@@ -3830,7 +3864,24 @@ export default function App() {
               En iyi sefer: <b>{profile.seal?.best || 0}</b>/{SEAL_ROUNDS} • Kırılan mühür: <b>{profile.seal?.done || 0}</b>
             </div>
           </div>
-          {!sealRun ? (
+          )}
+          {!curRun && sealDaily ? (
+            <div className="card center">
+              {dailyPlayed ? (
+                <>
+                  <div className="mp-label" id="daily-seal-result">{`Bugünkü sonucun: ${dailyPlayed.wins}/${DAILY_ROUNDS} zafer`}</div>
+                  <p className="muted">Yarın yeni bir sefer seni bekliyor.</p>
+                  <button className="small-btn" id="btn-daily-share" onClick={shareDaily}>
+                    Sonucu Kopyala
+                  </button>
+                </>
+              ) : (
+                <button className="play-btn" id="btn-daily-new" onClick={dailyNew}>
+                  Günün Seferine Başla
+                </button>
+              )}
+            </div>
+          ) : !curRun ? (
             <div className="card center">
               <button className="play-btn" id="btn-seal-new" onClick={sealNew}>
                 Yeni Sefer Başlat
@@ -3839,21 +3890,21 @@ export default function App() {
           ) : (
             <>
               <div className="seal-path" id="seal-path">
-                {Array.from({ length: SEAL_ROUNDS }, (_, i) => {
-                  const b = BOTS[sealBotIndex(i)];
+                {Array.from({ length: runRounds(curRun) }, (_, i) => {
+                  const b = BOTS[sealBotIndex(i, curRun)];
                   return (
-                    <div key={i} className={`seal-node ${i < sealRun.round ? 'won' : i === sealRun.round ? 'current' : ''}`}>
+                    <div key={i} className={`seal-node ${i < curRun.round ? 'won' : i === curRun.round ? 'current' : ''}`}>
                       <span className="seal-ava" style={{ borderColor: b.color }}>
-                        {i < sealRun.round ? '✓' : b.avatar}
+                        {i < curRun.round ? '✓' : b.avatar}
                       </span>
                       <small>{b.name}</small>
                     </div>
                   );
                 })}
               </div>
-              {sealRun.runes.length > 0 && (
+              {curRun.runes.length > 0 && (
                 <div className="seal-owned" id="seal-owned">
-                  {sealRun.runes.map((id, i) => {
+                  {curRun.runes.map((id, i) => {
                     const r = runeById(id)!;
                     return (
                       <span key={i} className="seal-chip" title={r.desc}>
@@ -3863,11 +3914,11 @@ export default function App() {
                   })}
                 </div>
               )}
-              {sealRun.offer ? (
+              {curRun.offer ? (
                 <div className="card">
                   <h2>Bir rün seç</h2>
                   <div className="seal-offer">
-                    {sealRun.offer.map((id, i) => {
+                    {curRun.offer.map((id, i) => {
                       const r = runeById(id)!;
                       return (
                         <button key={id} className="seal-rune" id={`seal-rune-${i}`} onClick={() => sealPick(id)}>
@@ -3882,13 +3933,13 @@ export default function App() {
               ) : (
                 <div className="card center">
                   {(() => {
-                    const b = BOTS[sealBotIndex(sealRun.round)];
+                    const b = BOTS[sealBotIndex(curRun.round, curRun)];
                     return (
                       <>
                         <div className="mp-label">
-                          {sealRun.round + 1}. maç: {b.avatar} {b.name} ({b.elo})
+                          {curRun.round + 1}. maç: {b.avatar} {b.name} ({b.elo})
                         </div>
-                        <p className="muted">Zafer ödülü: {sealGold(sealRun, sealRun.round)} altın</p>
+                        <p className="muted">Zafer ödülü: {sealGold(curRun, curRun.round)} altın</p>
                         <button className="play-btn" id="btn-seal-start" onClick={sealStart}>
                           Maça Başla
                         </button>
@@ -3897,11 +3948,13 @@ export default function App() {
                   })()}
                 </div>
               )}
-              <div className="center">
-                <button className="small-btn ghost" id="btn-seal-abandon" onClick={sealAbandon}>
-                  Seferi bırak
-                </button>
-              </div>
+              {!sealDaily && (
+                <div className="center">
+                  <button className="small-btn ghost" id="btn-seal-abandon" onClick={sealAbandon}>
+                    Seferi bırak
+                  </button>
+                </div>
+              )}
             </>
           )}
           <div className="card seal-runes-all">
@@ -4742,7 +4795,7 @@ export default function App() {
                       setScreen('seal');
                     }}
                   >
-                    {sealRun ? 'Rün Seç' : 'Katedral Mührü'}
+                    {curRun ? 'Rün Seç' : sealDaily ? 'Günün Seferi' : 'Katedral Mührü'}
                   </button>
                 ) : storyCtx ? (
                   (() => {
