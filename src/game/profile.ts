@@ -1,6 +1,7 @@
 // Oyuncu profili: altın, Elo puanı, istatistikler, skinler, ayarlar (bilgisayarda yerel saklanır)
 
 import { normalizeMasters } from './masters.ts';
+import { mergeDailySeal, normalizeDailySeal, type DailySeal } from './seal.ts';
 import { mergeCracks, normalizeCracks, type Crack } from './cracks.ts';
 import { mergeVitrays, normalizeVitray, type VitrayMap } from './vitray.ts';
 
@@ -64,6 +65,8 @@ export type Profile = {
   puzzles: PuzzleStats;
   /** Katedral Mührü: en iyi sefer (zafer sayısı), biten sefer sayısı, kırılan mühür sayısı */
   seal?: { best: number; runs: number; done: number };
+  /** Günün Seferi: son oynanan gün ve zafer sayısı */
+  dailySeal: DailySeal | null;
   /** Zafer Vitrayları: pencere ("w0"…"w23") → maç, "new", "new1"… → yer bekleyenler */
   vitray: VitrayMap;
   /** Kırık Camlar: çözülecek ve onarılmış hatalar */
@@ -144,6 +147,7 @@ export function defaultProfile(): Profile {
     vitray: {},
     cracks: [],
     masters: {},
+    dailySeal: null,
     updatedAt: 0
   };
 }
@@ -199,6 +203,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     vitray: normalizeVitray(parsed.vitray),
     cracks: normalizeCracks(parsed.cracks),
     masters: normalizeMasters(parsed.masters),
+    dailySeal: normalizeDailySeal(parsed.dailySeal),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
     bots: parsed.bots || {},
     story: parsed.story && typeof parsed.story === 'object' ? parsed.story : {},
@@ -238,6 +243,7 @@ function mergeProfiles(win: Profile, other: Profile): Profile {
     vitray: mergeVitrays(win.vitray, other.vitray),
     cracks: mergeCracks(win.cracks, other.cracks),
     masters: { ...other.masters, ...win.masters },
+    dailySeal: mergeDailySeal(win.dailySeal, other.dailySeal),
     // İçerik değişti: öteki cihaz bunu kendi yazdığı kayıt sanmasın
     updatedAt: Math.max(win.updatedAt, other.updatedAt) + 1
   };

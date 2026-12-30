@@ -1,6 +1,6 @@
 // Katedral Mührü: roguelike sefer. Beyazla 6 maçlık bir yol; her zaferden sonra 3 ründen biri seçilir,
 // rünler sefer boyunca birikir ve başlangıç dizilimini ya da rakibi değiştirir. Kaybetmek ya da berabere kalmak seferi bitirir.
-import { parseFenStrict, START_FEN, type ImportedPosition, type PCell } from './pgn';
+import { parseFenStrict, START_FEN, type ImportedPosition, type PCell } from './pgn.ts';
 
 export type RuneId = 'golge-piyon' | 'yedek-at' | 'yedek-fil' | 'kule-burcu' | 'donmus-kule' | 'sersem-buyu' | 'kahin-gozu' | 'altin-muhur';
 export type Rune = { id: RuneId; icon: string; name: string; desc: string; stack: boolean; weight: number };
@@ -18,6 +18,9 @@ export const RUNES: Rune[] = [
 
 export const SEAL_ROUNDS = 6;
 export const SEAL_FINAL_BONUS = 300;
+/** Günün Seferi: herkese aynı, günde bir kez, 3 maç */
+export const DAILY_ROUNDS = 3;
+export const DAILY_BONUS = 100;
 
 export type SealRun = {
   /** Kazanılmış maç sayısı = sıradaki maçın indeksi (0…5) */
@@ -30,35 +33,42 @@ export type SealRun = {
   seed: number;
   /** maç başladı ama bitmedi: oyun kapandıysa sefer biter (yeniden denemeyle hile olmasın) */
   inMatch?: boolean;
+  /** Günün Seferi'nde günün anahtarı */
+  day?: string;
 };
 
 const KEY = 'cm_seal_run_v1';
+const DAILY_KEY = 'cm_daily_run_v1';
 
-export function loadRun(): SealRun | null {
+export function loadRun(daily = false): SealRun | null {
+  const key = daily ? DAILY_KEY : KEY;
   try {
-    const r = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const r = JSON.parse(localStorage.getItem(key) || 'null');
     if (!r || typeof r.round !== 'number' || !Array.isArray(r.runes)) return null;
     if (r.inMatch) {
       // maç yarıda kaldı: sefer biter
-      localStorage.removeItem(KEY);
+      localStorage.removeItem(key);
       return null;
     }
+    if (daily && typeof r.day !== 'string') return null;
     const ids = new Set(RUNES.map((x) => x.id));
     return {
-      round: Math.max(0, Math.min(SEAL_ROUNDS - 1, r.round | 0)),
+      round: Math.max(0, Math.min((daily ? DAILY_ROUNDS : SEAL_ROUNDS) - 1, r.round | 0)),
       runes: r.runes.filter((x: string) => ids.has(x as RuneId)),
       offer: Array.isArray(r.offer) ? r.offer.filter((x: string) => ids.has(x as RuneId)).slice(0, 3) : null,
       gold: Number(r.gold) || 0,
-      seed: Number(r.seed) || 1
+      seed: Number(r.seed) || 1,
+      ...(daily ? { day: r.day } : {})
     };
   } catch (e) {
     return null;
   }
 }
-export function saveRun(r: SealRun | null) {
+export function saveRun(r: SealRun | null, daily = false) {
+  const key = daily ? DAILY_KEY : KEY;
   try {
-    if (r) localStorage.setItem(KEY, JSON.stringify(r));
-    else localStorage.removeItem(KEY);
+    if (r) localStorage.setItem(key, JSON.stringify(r));
+    else localStorage.removeItem(key);
   } catch (e) {}
 }
 
@@ -79,6 +89,30 @@ export function newRun(): SealRun {
   const run: SealRun = { round: 0, runes: [], offer: null, gold: 0, seed };
   run.offer = offerRunes(run);
   return run;
+}
+
+/** Günün Seferi: tohum günden gelir, bu yüzden herkes aynı rakipleri, aynı hediye rünü ve aynı teklifleri görür */
+export function dailyRun(day: string): SealRun {
+  let seed = 2166136261;
+  for (const ch of day) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const run: SealRun = { round: 0, runes: [RUNES[Math.floor(rng(seed)() * RUNES.length)].id], offer: null, gold: 0, seed, day };
+  run.offer = offerRunes(run);
+  return run;
+}
+export const runRounds = (run: SealRun) => (run.day ? DAILY_ROUNDS : SEAL_ROUNDS);
+export const runBonus = (run: SealRun) => (run.day ? DAILY_BONUS : SEAL_FINAL_BONUS);
+
+/** Bugün oynanan Günün Seferi: gün ve zafer sayısı. Bulutla birleşince yeni gün, aynı günde çok zafer kalır */
+export type DailySeal = { day: string; wins: number };
+export function normalizeDailySeal(raw: unknown): DailySeal | null {
+  const d = raw as Partial<DailySeal> | null | undefined;
+  if (!d || !/^\d{4}-\d\d-\d\d$/.test(String(d.day))) return null;
+  return { day: String(d.day), wins: Math.max(0, Math.min(DAILY_ROUNDS, Number(d.wins) | 0)) };
+}
+export function mergeDailySeal(a: DailySeal | null, b: DailySeal | null): DailySeal | null {
+  if (!a || !b) return a || b;
+  if (a.day !== b.day) return a.day > b.day ? a : b;
+  return a.wins >= b.wins ? a : b;
 }
 
 /** Sahip olunmayan (ya da yığılabilen) rünlerden ağırlıklı 3 farklı rün */
@@ -131,8 +165,9 @@ export function sealPosition(run: SealRun): ImportedPosition {
   return { ...base, cells: cells as ImportedPosition['cells'], castling, plies: 0, sans: [], source: 'fen' };
 }
 
-/** Rakip: 6 botun sırasıyla; Sersemlik Büyüsü bir kademe aşağı düşünür */
-export function sealBotIndex(round: number) {
+/** Rakip: 6 botun sırasıyla, Günün Seferi'nde kolay, orta, zor; Sersemlik Büyüsü bir kademe aşağı düşünür */
+export function sealBotIndex(round: number, run?: SealRun | null) {
+  if (run?.day) return [run.seed & 1, 2, 3 + ((run.seed >>> 1) & 1)][Math.max(0, Math.min(2, round))];
   return Math.max(0, Math.min(5, round));
 }
 export function sealThinkLevel(run: SealRun, level: number) {

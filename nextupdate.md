@@ -89,7 +89,8 @@ Son güncelleme: v2.8.0 (29 Aralık 2026)
 - **+** Zafer Vitrayları: klasik satrançta kazanılan maçın hamleleri katedralin penceresinde vitraya dönüşür (kenardaki her cam bir hamle, içteki kesikler kilit hamleler, madalyon bitiren taş). Zafer töreni, 24 pencereli Vitray Galerisi, maçı yeniden izleme, PNG kaydetme. Tören ayarlardan kapatılır. (v2.5)
 - **+** Kırık Cam: maç analizinden sonra oyuncunun büyük hataları (maç başına en fazla 3) kırık cam olur; o konuma dönüp doğru hamleyi bulunca cam altın dikişle onarılır. Birbirine denk en fazla 3 hamle kabul edilir, motorun emin olmadığı konum sorulmaz. (v2.6)
 - **+** Katedral Sineması: maç analizinden sonra maçın dönüm noktaları (en fazla 4 an ve son hamle) sinema kamerası ve düello sahneleriyle film olarak oynar; yazılı ve sesli videosu kaydedilir. (v2.7)
-- Diğer fikirler: Ölümsüz Maçlar için yeni maçlar, Günün Seferi (herkese aynı günlük sefer), Ordu Kurma, El ve Akıl (iki kişi bir taraf), Ayna Rakip (kendi tarzında oynayan bot).
+- **+** Günün Seferi: herkese aynı üç rakip, hediye rün ve teklifler; günde bir hak, kopyalanabilir sonuç (v2.9)
+- Diğer fikirler: Ölümsüz Maçlar için yeni maçlar, Ordu Kurma, El ve Akıl (iki kişi bir taraf), Ayna Rakip (kendi tarzında oynayan bot).
 
 ## 7. Online
 
