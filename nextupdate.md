@@ -7,7 +7,7 @@ Bu liste iki kaynağın birleşimidir: v1.5'te hazırlanan özellik önerileri v
 - İşaretsiz maddeler henüz yapılmadı.
 - **~** işaretli maddeler kısmen yapıldı ya da başka bir yolla çözüldü.
 
-Son güncelleme: v2.7.0 (28 Aralık 2026)
+Son güncelleme: v2.8.0 (29 Aralık 2026)
 
 ---
 
@@ -48,6 +48,7 @@ Son güncelleme: v2.7.0 (28 Aralık 2026)
 - **+** Premove: rakip düşünürken sıradaki hamleyi sıraya alma (mor kareler); sıra gelince oynanır, oynanamıyorsa iptal olur, sağ tıkla iptal (v2.2)
 - **+** Grafik kalitesi ayarı: Yüksek, Orta, Düşük (v1.8)
 - **+** İngilizce arayüz: Ayarlar > Dil / Language (v2.4)
+- **+** Akıcı görüntü: oyun yavaşlarsa 3D çözünürlük kendiliğinden iner, hızlanınca yükselir; ayarlardan kapatılır (v2.8)
 
 ## 4. Oyun modları
 

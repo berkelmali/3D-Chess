@@ -4,11 +4,17 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList, gameStatus, atomicBlast, chess960BackRank } from './game/chessAI.js';
 import { createVitrayWindows } from './game/vitrayWindows.js';
+import { createSmoother } from './game/smooth.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
 /** @type {any} */
 const THREE = THREE_NS;
 const SkeletonUtils = { clone: cloneSkeleton };
+
+// Sahnedeki 13 noktasal ışığın çoğu o an sönük ya da menzil dışında: katkısı sıfır olan ışığın
+// pahalı yüzey hesabını atla. Görüntü değişmez.
+const DIRECT_CALL = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(DIRECT_CALL, `if ( directLight.visible ) { ${DIRECT_CALL} }`);
 
 export function initCathedralMate() {
     // =========================================================================
@@ -6250,6 +6256,23 @@ export function initCathedralMate() {
 
     // Grafik kalitesi: 'high' | 'medium' | 'low' (zayıf bilgisayarlar için)
     let graphicsQuality = 'high';
+    // Akıcı Katedral: açıkken kareler geç kalırsa 3D çözünürlük kendiliğinden iner
+    let smoothMode = false;
+    let smoother = null;
+    let lastFrameAt = 0;
+    const resetResolution = () => {
+      // Yüksek: tam çözünürlük. Orta: en fazla 1x. Düşük: %75
+      const full =
+        graphicsQuality === 'high' ? Math.min(window.devicePixelRatio, 2) : graphicsQuality === 'medium' ? Math.min(window.devicePixelRatio, 1) : 0.75;
+      smoother = smoothMode ? createSmoother(full) : null;
+      renderer.setPixelRatio(full);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    };
+    window.cathedralMate.setSmoothMode = (v) => {
+      if (Boolean(v) === smoothMode) return;
+      smoothMode = Boolean(v);
+      resetResolution();
+    };
     window.cathedralMate.setGraphicsQuality = (q) => {
       const next = q === 'medium' || q === 'low' ? q : 'high';
       if (next === graphicsQuality) return;
@@ -6257,9 +6280,7 @@ export function initCathedralMate() {
       if (vitrayWindows) vitrayWindows.setQuality(next);
       // Yüksek: tam çözünürlük + yumuşak gölge. Orta: en fazla 1x çözünürlük + daha ucuz (sert kenarlı) gölge
       // filtresi, böylece 1x ekranlarda da fark eder. Düşük: %75 çözünürlük, gölge yok.
-      const ratio = next === 'high' ? Math.min(window.devicePixelRatio, 2) : next === 'medium' ? Math.min(window.devicePixelRatio, 1) : 0.75;
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      resetResolution();
       const wantShadows = next !== 'low';
       const wantType = next === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
       if (renderer.shadowMap.enabled !== wantShadows || renderer.shadowMap.type !== wantType) {
@@ -7288,6 +7309,9 @@ export function initCathedralMate() {
       }
       if (manualStepMode) return;
       const dt = Math.min(clock.getDelta(), 0.1);
+      const now = performance.now();
+      if (smoother && lastFrameAt && smoother.frame(now - lastFrameAt)) renderer.setPixelRatio(smoother.ratio);
+      lastFrameAt = now;
       stepScene(dt || 0.016, true);
     }
 

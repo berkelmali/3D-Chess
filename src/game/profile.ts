@@ -17,6 +17,8 @@ export type Settings = {
   animSpeed: 'cinematic' | 'fast' | 'instant';
   /** Grafik kalitesi: 'high' | 'medium' | 'low' */
   gfx: 'high' | 'medium' | 'low';
+  /** Akıcı görüntü: oyun yavaşlarsa 3D çözünürlük kendiliğinden iner */
+  smooth: boolean;
   /** Tepkisel katedral: şahta kızıl meşaleler, oyun sonunda sis */
   atmosphere: boolean;
   /** Zafer töreni: maç kazanılınca kamera yeni vitraya uçar */
@@ -122,6 +124,7 @@ export function defaultProfile(): Profile {
       evalBar: false,
       animSpeed: 'cinematic',
       gfx: 'high',
+      smooth: true,
       atmosphere: true,
       vitrayScene: true,
       music: true,
@@ -175,6 +178,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
   if (!ps.animSpeed) settings.animSpeed = ps.cinematic === false ? 'fast' : 'cinematic';
   if (!['cinematic', 'fast', 'instant'].includes(settings.animSpeed)) settings.animSpeed = 'cinematic';
   if (!['high', 'medium', 'low'].includes(settings.gfx)) settings.gfx = 'high';
+  if (typeof settings.smooth !== 'boolean') settings.smooth = true;
   settings.cinematic = settings.animSpeed === 'cinematic';
   if (typeof settings.music !== 'boolean') settings.music = true;
   if (!['cathedral', 'ice', 'obsidian'].includes(settings.venue)) settings.venue = 'cathedral';
