@@ -38,8 +38,8 @@ export function MasterPanel({
         <div className="pz-kicker">{`Ölümsüz Maçlar • ${game.when}`}</div>
         <div className="pz-title">{game.title}</div>
         <div className="pz-meta">
-          <span className="pz-chip">{`Beyaz: ${game.white}`}</span>
-          <span className="pz-chip">{`Siyah: ${game.black}`}</span>
+          <span className="pz-chip"><span>Beyaz</span>: <span>{game.white}</span></span>
+          <span className="pz-chip"><span>Siyah</span>: <span>{game.black}</span></span>
         </div>
       </div>
       {last && !over && <p className="master-note">{last.a}</p>}
