@@ -40,6 +40,18 @@
 "Hamle gönderilemedi. İnternet bağlantını kontrol et.": "Move could not be sent. Check your internet connection.",
 "!! Parlak hamle: cesur bir feda!": "!! Brilliant move: a bold sacrifice!",
 "FEN pozisyonu yüklendi": "FEN position loaded",
+"Hazine Odası": "Treasury",
+"Her başarım bu odada bir kupadır. Açılmamış kupalar ham taş durur; başarımı açınca metale döner.": "Every achievement is a trophy in this room. Locked trophies stay raw stone and turn to metal when you unlock them.",
+"Kupalar diziliyor…": "Setting out the trophies…",
+"Bir kupa seç": "Pick a trophy",
+"Kupaya tıkla ya da ok tuşlarıyla sırayla gez.": "Click a trophy, or walk through them with the arrow keys.",
+"← Önceki": "← Previous",
+"Sonraki →": "Next →",
+"Bütün oda": "Whole room",
+"Bronz kupa": "Bronze trophy",
+"Gümüş kupa": "Silver trophy",
+"Altın kupa": "Gold trophy",
+"Efsane kupa": "Legendary trophy",
 "Beyaz": "White",
 "Siyah": "Black",
 "Sen": "You",
@@ -926,6 +938,14 @@
 "Film hazırlanıyor…": "Preparing the film…"
 },
 "patterns": [
+[
+"{1} kupa",
+"{1} trophies"
+],
+[
+"Açınca +{1} altın",
+"+{1} gold when unlocked"
+],
 [
 "Ustanın hamlesini bul • {1}/{2} emanet",
 "Find the master's move • {1}/{2} relics"

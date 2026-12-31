@@ -2912,3 +2912,11 @@ body.cinematic-ui-hidden .eval-bar { opacity: 0; }
 .master-card small { color: var(--muted); line-height: 1.4; }
 .master-card.won { border-color: rgba(95, 217, 138, 0.5); }
 .master-card.won .master-relic { color: #7fe0a0; }
+
+/* Hazine Odası */
+.trophy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
+.trophy-slot { display: grid; place-items: center; padding: 5px; border: 2px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.05); cursor: pointer; }
+.trophy-slot:hover { background: rgba(255, 255, 255, 0.12); }
+.trophy-slot[aria-pressed='true'] { border-color: var(--gold-bright); }
+#treasury-screen .vitray-actions .primary { grid-column: auto; }
+#btn-trophy-all { grid-column: 1 / -1; }

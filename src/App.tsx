@@ -34,6 +34,7 @@ import { BerkSeal, AUTHOR } from './Seal';
 import { ACHIEVEMENTS, TIER_INFO, SHOWCASE_MAX, cleanShowcase, gameAchievements, moveAchievements, puzzleAchievements, newOnes, grant, type Achievement } from './game/achievements';
 import { AchievementBadge } from './Badge';
 import { VitrayGallery } from './VitrayGallery';
+import { TreasuryRoom } from './TreasuryRoom';
 import { CrackGlass } from './CrackList';
 import { warmRecorder } from './game/film';
 import { FilmPlayer, type Film, type FilmApi } from './FilmPlayer';
@@ -43,7 +44,7 @@ import { MASTER_LIVES, MASTER_REWARD, masterMoves, MASTERS, type Master } from '
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -174,7 +175,7 @@ import {
 } from './game/puzzles';
 import { setMusicEnabled, setMusicVolume, setMusicTheme, setMusicMood, musicThemeForBoard, kickMusic, musicState } from './game/music';
 
-type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray' | 'film' | 'masters';
+type Screen = 'loading' | 'auth' | 'account' | 'about' | 'menu' | 'bots' | 'shop' | 'profile' | 'settings' | 'multiplayer' | 'story' | 'game' | 'puzzle' | 'seal' | 'vitray' | 'film' | 'masters' | 'treasury';
 
 type SpellId = 'freeze' | 'shield' | 'revive';
 type DuelState = {
@@ -323,6 +324,10 @@ type CathedralMateApi = {
   setVitrays?: (map: Profile['vitray']) => void;
   setRelics?: (won: Profile['masters']) => void;
   focusRelic?: (id: string) => boolean;
+  openTreasury?: (list: { id: string; name: string; tier: string }[], won: Record<string, number>, labels: Record<string, string>, onReady: () => void) => string[];
+  closeTreasury?: () => void;
+  focusTrophy?: (id: string | null, right?: number) => void;
+  pickTrophy?: (x: number, y: number) => string | null;
   revealVitray?: (key: string, seconds?: number) => boolean;
   finishVitray?: () => void;
   focusVitray?: (key: string, seconds?: number, right?: number, bottom?: number) => boolean;
@@ -2926,6 +2931,10 @@ export default function App() {
                 {crackedCount > 0 && <span>{` • ${crackedCount} kırık cam`}</span>}
               </span>
             </button>
+            <button className="menu-btn story" id="btn-menu-treasury" onClick={() => openScreen('treasury')}>
+              <span className="menu-btn-icon">🏆</span> Hazine Odası
+              <span className="menu-btn-sub">{`${ACHIEVEMENTS.filter((a) => profile.achievements?.[a.id]).length}/${ACHIEVEMENTS.length} kupa`}</span>
+            </button>
             <button className="menu-btn" id="btn-menu-shop" onClick={() => openScreen('shop')}>
               <span className="menu-btn-icon">◆</span> Mağaza
               <span className="menu-btn-sub">Taş ve tahta skinleri</span>
@@ -4004,6 +4013,9 @@ export default function App() {
       {screen === 'film' && film && (
         <FilmPlayer film={film} lang={profile.settings.lang} api={api as () => FilmApi} onClose={closeFilm} showToast={showToast} />
       )}
+
+      {/* HAZİNE ODASI */}
+      {screen === 'treasury' && <TreasuryRoom won={profile.achievements} lang={profile.settings.lang} api={api} onBack={goMenu} />}
 
       {/* VİTRAY GALERİSİ */}
       {screen === 'vitray' && (

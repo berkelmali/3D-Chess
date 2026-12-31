@@ -5,6 +5,8 @@ import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { findBestMove, moveToSAN, positionKey, insufficientMaterial, legalMoveList, gameStatus, atomicBlast, chess960BackRank } from './game/chessAI.js';
 import { createVitrayWindows } from './game/vitrayWindows.js';
 import { buildRelic, RELIC_IDS } from './game/relics.js';
+import { buildTreasury, treasuryLayout, treasuryWalk } from './game/treasury.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createSmoother } from './game/smooth.js';
 import { installPiecePattern, setPiecePattern, getBoardThemeMaterials } from './game/themes.js';
 
@@ -6353,6 +6355,90 @@ export function initCathedralMate() {
       orbitControls.autoRotate = false;
       smoothCameraTo(pos, target, seconds);
       return true;
+    };
+    // Hazine Odası: yalnızca ekranı açıkken sahnede durur, maçlarda çizilmez
+    let treasury = null;
+    let treasurySpots = {};
+    let treasuryEnv = null;
+    let treasuryKey = '';
+    let treasuryOpen = false;
+    window.cathedralMate.closeTreasury = () => {
+      treasuryOpen = false;
+      if (treasury) treasury.visible = false;
+      renderer.shadowMap.needsUpdate = true;
+    };
+    const dropTreasury = () => {
+      if (!treasury) return;
+      scene.remove(treasury);
+      treasury.traverse((o) => {
+        if (!o.isMesh) return;
+        o.geometry.dispose();
+        o.material.map?.dispose();
+        o.material.dispose();
+      });
+      treasury = null;
+    };
+    window.cathedralMate.openTreasury = (list, won, labels, onReady) => {
+      treasuryOpen = true;
+      treasurySpots = treasuryLayout(list);
+      const key = JSON.stringify([Object.keys(won).sort(), labels]);
+      if (key === treasuryKey) {
+        if (treasury?.parent) {
+          treasury.visible = true;
+          onReady();
+        }
+        renderer.shadowMap.needsUpdate = true;
+        return treasuryWalk(list);
+      }
+      dropTreasury();
+      treasuryKey = key;
+      // Panel önce çizilsin, oda ardından kurulsun
+      setTimeout(() => {
+        if (treasuryKey !== key) return;
+        // Metallerin yansıtacağı ortam; yalnızca odanın malzemeleri kullanır
+        if (!treasuryEnv) {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          treasuryEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+          pmrem.dispose();
+        }
+        const room = (treasury = buildTreasury(THREE, list, won, labels, treasuryEnv));
+        room.visible = false;
+        // Gölgelendiriciler arka planda derlenir; oda hazır olunca görünür, ekran donmaz
+        renderer.compileAsync(room, camera, scene).then(() => {
+          if (treasury !== room) return;
+          room.visible = treasuryOpen;
+          scene.add(room);
+          renderer.shadowMap.needsUpdate = true;
+          onReady();
+        });
+      }, 60);
+      return treasuryWalk(list);
+    };
+    // id null: bütün oda. right: ekranın panelle kaplı kısmı (px)
+    window.cathedralMate.focusTrophy = (id, right = 0) => {
+      const W = window.innerWidth, H = window.innerHeight;
+      camera.setViewOffset(W, H, right / 2, 0, W, H);
+      clearCheckmateSequence();
+      orbitControls.autoRotate = false;
+      if (!id) return smoothCameraTo(new THREE.Vector3(0, 2.7, -5.6), new THREE.Vector3(0, 1.0, -13), 1.8);
+      const [x, z, ry, h] = treasurySpots[id];
+      const at = (d, y) => new THREE.Vector3(x + Math.sin(ry) * d, y, z + Math.cos(ry) * d);
+      smoothCameraTo(at(1.5, h + 0.5), at(0, h + 0.14), 1.3);
+    };
+    // Ekrandaki noktaya en yakın kupa
+    window.cathedralMate.pickTrophy = (px, py) => {
+      const W = window.innerWidth, H = window.innerHeight;
+      let best = null;
+      let bestD = 1;
+      for (const [id, [x, z, , h]] of Object.entries(treasurySpots)) {
+        const mid = new THREE.Vector3(x, h + 0.2, z);
+        const size = (H * 0.32) / Math.max(0.5, camera.position.distanceTo(mid));
+        const p = mid.project(camera);
+        if (p.z > 1) continue;
+        const d = Math.hypot((p.x + 1) * W / 2 - px, (1 - p.y) * H / 2 - py) / size;
+        if (d < bestD) [best, bestD] = [id, d];
+      }
+      return best;
     };
     window.cathedralMate.getVitrayState = () => (vitrayWindows ? vitrayWindows.state() : null);
 
