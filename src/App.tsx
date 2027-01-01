@@ -1,3 +1,4 @@
+import { MIRROR_MIN, mergeArchives, mirrorBot, mirrorGames, type ArchivedGame } from './game/mirror';
 import { loadOpenings, openingAt, type OpeningName } from './game/openings';
 import { setLanguage, getLanguage } from './game/i18n';
 import { START_FEN, importPosition, type ImportedPosition } from './game/pgn';
@@ -44,7 +45,7 @@ import { MASTER_LIVES, MASTER_REWARD, masterMoves, MASTERS, type Master } from '
 import { addVitray, historyToUci, moveVitray, replayGame, isPending, PENDING_KEY, VITRAY_SLOTS, type VitrayEntry } from './game/vitray';
 import { drawVictoryCard, saveCard, copyCard } from './game/victoryCard';
 
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.11.0';
 const RELEASES_API = 'https://api.github.com/repos/berkelmali/3D-Chess/releases/latest';
 
 /** "v1.7.0" > "1.6.0" ? */
@@ -931,15 +932,21 @@ export default function App() {
           .concat(sealDone && !seal?.day ? ['seal-run'] : [])
       );
       const achGold = earned.reduce((n, a) => n + a.reward, 0);
+      const classic = modeOnRef.current === 'classic' && !custom && !seal;
+      const uci = classic ? historyToUci(api().getHistory?.().positions || []) : '';
+      const now = Date.now();
+      // Maç arşivi: Ayna Rakip oyuncunun açılışlarını ve tarzını buradan öğrenir
+      const archived: ArchivedGame[] = classic && d.ply >= 10 ? [{ m: uci, c: pc, t: now }] : [];
       // Zafer Vitrayı: standart satrançta kazanılan maç katedralin penceresine takılır
       let vitray: { map: Profile['vitray']; key: string } | null = null;
-      if (outcome === 'win' && modeOnRef.current === 'classic' && !custom && !seal && (d.ply >= 6 || mateWin)) {
-        const entry: VitrayEntry = { m: historyToUci(api().getHistory?.().positions || []), c: pc, o: b.name, e: online ? 0 : b.elo, r: d.reason, t: Date.now() };
+      if (outcome === 'win' && classic && (d.ply >= 6 || mateWin)) {
+        const entry: VitrayEntry = { m: uci, c: pc, o: b.name, e: online ? 0 : b.elo, r: d.reason, t: now };
         if (replayGame(entry)) vitray = addVitray(p.vitray, entry);
       }
       updateProfile((prev) => grant({
         ...prev,
         vitray: vitray ? vitray.map : prev.vitray,
+        archive: mergeArchives(archived, prev.archive),
         feats: { mates: (prev.feats?.mates || 0) + (mateWin ? 1 : 0) },
         gold: prev.gold + gold + storyBonus,
         story: storyProgress ? { ...(prev.story || {}), [storyProgress[0]]: storyProgress[1] } : prev.story || {},
@@ -1467,6 +1474,7 @@ export default function App() {
     setSealHintsLeft(sealMatchRef.current ? sealHints(sealMatchRef.current) : 0);
     const hotseat = b.id === 'hotseat';
     const color: 'w' | 'b' = hotseat ? 'w' : choice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : choice;
+    if (b.id === 'mirror') b = mirrorBot(profileRef.current, color === 'w' ? 'b' : 'w');
     const cfg = online ? onlineRef.current?.clock || null : CLOCKS.find((c) => c.id === profileRef.current.settings.clock);
     const clk = cfg && cfg.base > 0 ? { base: cfg.base, inc: cfg.inc } : null;
     setDrawOffer(null);
@@ -2755,6 +2763,9 @@ export default function App() {
   }, [screen, account]);
   const winRate = profile.games ? Math.round((profile.wins / profile.games) * 100) : 0;
   const botRecord = profile.bots[bot.id];
+  const mirror = useMemo(() => mirrorBot(profile), [profile.archive, profile.vitray, profile.rating]);
+  const mirrorCount = mirrorGames(profile).length;
+  const mirrorReady = mirrorCount >= MIRROR_MIN;
 
   // ---------------------------------------------------------------------------
   // Görünüm
@@ -3065,6 +3076,22 @@ export default function App() {
                   </button>
                 );
               })}
+              <button
+                className={`bot-card ${bot.id === 'mirror' ? 'selected' : ''}`}
+                id="btn-mirror"
+                style={{ ['--bot-color' as string]: mirror.color }}
+                onClick={() => {
+                  play('click');
+                  if (mirrorReady) setBot(mirror);
+                  else showToast(`Yansıman seni tanımak için ${MIRROR_MIN} klasik maç ister. Şimdilik ${mirrorCount} maçın var.`);
+                }}
+                onDoubleClick={() => mirrorReady && startGame(mirror)}
+              >
+                <div className="bot-avatar">{mirrorReady ? mirror.avatar : '🔒'}</div>
+                <div className="bot-name">{mirror.name}</div>
+                <div className="bot-elo">{mirrorReady ? mirror.elo : `${mirrorCount}/${MIRROR_MIN} maç`}</div>
+                {(profile.bots.mirror?.wins || 0) > 0 && <div className="bot-beaten">✓ Yenildi</div>}
+              </button>
               <button
                 className={`bot-card hotseat ${bot.id === 'hotseat' ? 'selected' : ''}`}
                 id="btn-hotseat"
