@@ -12,7 +12,7 @@ export type Bot = {
   quote: string;
   description: string;
   /** Oyun tarzı: açılış repertuvarı (başlangıçtan UCI hamle dizileri) ve saldırganlık (-1 savunmacı … +1 saldırgan) */
-  style?: { label: string; aggression: number; book: string[] };
+  style?: { label: string; aggression: number; book: string[]; /** Kitap hamlesi oynanmadan önce hesapla denetlenir */ careful?: boolean };
 };
 
 export const BOTS: Bot[] = [

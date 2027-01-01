@@ -35,8 +35,10 @@ export function mirrorGames(p: { archive: ArchivedGame[]; vitray: VitrayMap }): 
   return mergeArchives(p.archive, Object.values(p.vitray).map(({ m, c, t }) => ({ m, c, t })));
 }
 
-/** Oyuncunun taşları rakip şaha mı kendi şahına mı yakın oynadı: ortalama uzaklık farkı */
-export function lean(games: ArchivedGame[]): number {
+/** Tarz için gereken en az hamle sayısı (açılıştan sonra) */
+const LEAN_MIN = 30;
+/** Oyuncunun taşları rakip şaha mı kendi şahına mı yakın oynadı: ortalama uzaklık farkı; az hamlede null */
+export function lean(games: ArchivedGame[]): number | null {
   let sum = 0, n = 0;
   for (const g of games) {
     const king = { w: 'e1', b: 'e8' };
@@ -50,7 +52,7 @@ export function lean(games: ArchivedGame[]): number {
       }
     });
   }
-  return n ? sum / n : 0;
+  return n >= LEAN_MIN ? sum / n : null;
 }
 const dist = (a: string, b: string) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a.charCodeAt(1) - b.charCodeAt(1)));
 
@@ -58,7 +60,10 @@ const dist = (a: string, b: string) => Math.max(Math.abs(a.charCodeAt(0) - b.cha
  * Saldırganlık (-1 … +1). Oyunun motoruyla oynanan maçlarda savunmacı bot -1,6, dengeli -1,4, saldırgan -1,1
  * ortalama verdi; ünlü saldırı maçlarının çoğu +1 dolayında.
  */
-export const aggressionOf = (games: ArchivedGame[]) => Math.round(Math.max(-1, Math.min(1, (lean(games) + 1.4) / 2)) * 100) / 100;
+export function aggressionOf(games: ArchivedGame[]): number {
+  const v = lean(games);
+  return v === null ? 0 : Math.round(Math.max(-1, Math.min(1, (v + 1.4) / 2)) * 100) / 100;
+}
 
 /** En sık görülen değer */
 function favorite(list: string[]): string | null {
@@ -105,6 +110,8 @@ export function mirrorBot(p: { archive: ArchivedGame[]; vitray: VitrayMap; ratin
     style: {
       label: label.filter(Boolean).join(' • '),
       aggression,
+      // Oyuncunun kaybettiği maçlardaki tuzaklara yeniden düşmesin
+      careful: true,
       book: games.filter((g) => g.c === color).map((g) => g.m.split(' ').slice(0, BOOK_PLIES).join(' '))
     }
   };

@@ -2764,8 +2764,12 @@ export default function App() {
   const winRate = profile.games ? Math.round((profile.wins / profile.games) * 100) : 0;
   const botRecord = profile.bots[bot.id];
   const mirror = useMemo(() => mirrorBot(profile), [profile.archive, profile.vitray, profile.rating]);
-  const mirrorCount = mirrorGames(profile).length;
+  const mirrorCount = useMemo(() => mirrorGames(profile).length, [profile.archive, profile.vitray]);
   const mirrorReady = mirrorCount >= MIRROR_MIN;
+  // Seçili ayna yeni maçlarla ve hesap değişince güncellenir
+  useEffect(() => {
+    if (screen === 'bots' && bot.id === 'mirror') setBot(mirrorReady ? mirror : BOTS[2]);
+  }, [screen, mirror, mirrorReady]);
 
   // ---------------------------------------------------------------------------
   // Görünüm

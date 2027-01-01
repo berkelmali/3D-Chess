@@ -977,6 +977,20 @@ export const BOT_LEVELS = {
   6: { depth: 64, time: 3200, noise: 0, blunder: 0 }
 };
 
+/** Kitap hamlesi sağlam mı: mata ya da taş kaybına giren, kötü konumu daha da bozan hamle değil */
+function soundMove(pos, rootMoves, move) {
+  const searcher = new Searcher(pos, 1200, 3);
+  let scored = [];
+  for (let d = 1; d <= 3 && !searcher.stop; d++) {
+    const s = searcher.rootScores(d, rootMoves);
+    if (s.length === rootMoves.length) scored = s;
+  }
+  if (!scored.length) return false;
+  const best = Math.max(...scored.map((s) => s.sc));
+  const own = scored.find((s) => s.m === move).sc;
+  return best - own <= (own < -100 ? 30 : 150);
+}
+
 function gaussian() {
   let u = 0, v = 0;
   while (u === 0) u = Math.random();
@@ -1029,7 +1043,7 @@ export function findBestMove(req, level) {
         const u = FILES[d.fromC] + (8 - d.fromR) + FILES[d.toC] + (8 - d.toR);
         return u === pick.slice(0, 4) && (!d.promotion || d.promotion === 'queen');
       });
-      if (hit) return { ...decodeMove(hit), score: 0, depth: 0, book: true };
+      if (hit && (!style.careful || soundMove(pos, rootMoves, hit))) return { ...decodeMove(hit), score: 0, depth: 0, book: true };
     }
   }
   // Büyücü Düellosu: donmuş taşlar oynayamaz, kalkanlı taşlar alınamaz (yalnızca bu hamle için)

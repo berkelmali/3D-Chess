@@ -947,6 +947,10 @@
 },
 "patterns": [
 [
+"• Yansıman ({1})",
+"• Your Reflection ({1})"
+],
+[
 "Yansıman seni tanımak için {1} klasik maç ister. Şimdilik {2} maçın var.",
 "Your Reflection needs {1} classic games to get to know you. You have {2} so far."
 ],
