@@ -33,6 +33,7 @@ Kısayollar: **F11** tam ekran, **H** arayüzü gizle, **F12** geliştirici kons
 - v2.7: Katedral Sineması. Maç analizinden sonra maçın dönüm noktalarını sinema kamerasıyla izle, videosunu kaydet.
 - v2.8: Akıcı görüntü. Oyun yavaşlarsa 3D görüntünün çözünürlüğü kendiliğinden iner; katkısı olmayan ışıklar da artık hesaplanmaz. İki ekran kartlı bilgisayarlarda güçlü olan kullanılır. Ölümsüz Maçlar: altı ünlü maçta ustanın hamlelerini bul, her maçın 3D emanetini kazan. Günün Seferi: herkese aynı 3 maç, günde bir hak.
 - v2.10: Hazine Odası. 22 başarımın her biri katedralin kuzeyinde bir 3D kupadır; açılmamışlar ham taş durur, başarım açılınca metale döner.
+- v2.11: Ayna Rakip. En az beş klasik maçtan sonra açılan bu bot, senin açılışlarını ve tarzını kullanır; gücü puanına en yakın botunki kadardır.
 - Hamle listesi (satranç notasyonu), alınan taşlar ve malzeme farkı, İpucu, Geri Al, Teslim Ol.
 - Altın ve puan (Elo): maç kazanınca altın gelir, ilk galibiyette ×2. İpucu / geri al kullanılırsa ödül yarıya iner.
 - Mağaza: 11 taş seti, 10 tahta, 4 tema paketi (Mısır, Viking, Japon, Maya). Misafirde ilerleme bilgisayarda, hesapta bulutta saklanır.

@@ -3,6 +3,7 @@
 import { normalizeMasters } from './masters.ts';
 import { mergeDailySeal, normalizeDailySeal, type DailySeal } from './seal.ts';
 import { mergeCracks, normalizeCracks, type Crack } from './cracks.ts';
+import { normalizeArchive, mergeArchives, type ArchivedGame } from './mirror.ts';
 import { mergeVitrays, normalizeVitray, type VitrayMap } from './vitray.ts';
 
 export type Settings = {
@@ -71,6 +72,8 @@ export type Profile = {
   vitray: VitrayMap;
   /** Kırık Camlar: çözülecek ve onarılmış hatalar */
   cracks: Crack[];
+  /** Maç arşivi: son klasik maçlar (Ayna Rakip bunlardan öğrenir) */
+  archive: ArchivedGame[];
   /** Ölümsüz Maçlar: kazanılan emanet → zamanı */
   masters: Record<string, number>;
   /** Son değişiklik zamanı (ms). Bulut ile yerel kopya arasında yenisini seçmek için. */
@@ -146,6 +149,7 @@ export function defaultProfile(): Profile {
     puzzles: defaultPuzzleStats(),
     vitray: {},
     cracks: [],
+    archive: [],
     masters: {},
     dailySeal: null,
     updatedAt: 0
@@ -202,6 +206,7 @@ export function normalizeProfile(parsed: Partial<Profile> | null | undefined): P
     puzzles: normalizePuzzles(parsed.puzzles),
     vitray: normalizeVitray(parsed.vitray),
     cracks: normalizeCracks(parsed.cracks),
+    archive: normalizeArchive(parsed.archive),
     masters: normalizeMasters(parsed.masters),
     dailySeal: normalizeDailySeal(parsed.dailySeal),
     showcase: Array.isArray(parsed.showcase) ? parsed.showcase.filter((x) => typeof x === 'string').slice(0, 3) : [],
@@ -242,6 +247,7 @@ function mergeProfiles(win: Profile, other: Profile): Profile {
     story,
     vitray: mergeVitrays(win.vitray, other.vitray),
     cracks: mergeCracks(win.cracks, other.cracks),
+    archive: mergeArchives(win.archive, other.archive),
     masters: { ...other.masters, ...win.masters },
     dailySeal: mergeDailySeal(win.dailySeal, other.dailySeal),
     // İçerik değişti: öteki cihaz bunu kendi yazdığı kayıt sanmasın
