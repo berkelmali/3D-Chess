@@ -11,7 +11,7 @@ const GLASS = {
   front: 0.082
 };
 
-function materials(THREE) {
+export function materials(THREE) {
   const std = (o) => new THREE.MeshStandardMaterial(o);
   return {
     stone: std({ color: 0x57504a, roughness: 0.82, metalness: 0 }),
@@ -36,7 +36,7 @@ function materials(THREE) {
 }
 
 /** Kenarları yumuşak kutu; ortası başlangıç noktasında */
-function softBox(THREE, w, h, d, r) {
+export function softBox(THREE, w, h, d, r) {
   const x = w / 2 - r;
   const z = d / 2 - r;
   const s = new THREE.Shape();
@@ -56,7 +56,7 @@ function turned(THREE, pts, seg = 48) {
   return new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), seg).rotateX(Math.PI / 2);
 }
 
-function add(THREE, parent, name, geo, mat, x = 0, y = 0, z = 0) {
+export function add(THREE, parent, name, geo, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(geo, mat);
   m.name = name;
   m.position.set(x, y, z);
@@ -122,10 +122,10 @@ function buildOperaGlasses(THREE, M) {
 }
 
 /** Dikey eksende döndürülen parça: profil [yarıçap, y], aşağıdan yukarı */
-const lathe = (THREE, pts, seg = 56) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+export const lathe = (THREE, pts, seg = 56) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
 
 /** Altın kum saati: iki tabla, üç sütun, camın içinde yarısı akmış kum */
-function buildHourglass(THREE, M) {
+export function buildHourglass(THREE, M) {
   const g = new THREE.Group();
   g.name = 'hourglass';
   const H = 0.4;
@@ -413,7 +413,7 @@ const RELICS = {
 export const RELIC_IDS = Object.keys(RELICS);
 
 /** Aynı malzemeli parçaları tek çizimde toplar: emanet onlarca yerine birkaç çizim olur */
-function flatten(THREE, root) {
+export function flatten(THREE, root) {
   root.updateMatrixWorld(true);
   const byMat = new Map();
   const m4 = new THREE.Matrix4();

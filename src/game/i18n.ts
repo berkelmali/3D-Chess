@@ -19,7 +19,7 @@ const patterns: { re: RegExp; en: string }[] = (((EN as unknown) as { patterns: 
   .map(({ re, en }) => ({ re, en }));
 
 const LETTER = /[A-Za-zÇĞİÖŞÜçğıöşüâî]/;
-const TR_HINT = /[ÇĞİÖŞÜçğıöşüâî]|\b(ve|bir|ile|için|maç|oyna|hamle|taş|rakip|altın|kazan|seç|geri|yeni|puan|süre|oda|kod|mod|gün|sefer|rün|ipucu|pencere)\b/i;
+const TR_HINT = /[ÇĞİÖŞÜçğıöşüâî]|\b(ve|bir|ile|için|maç|oyna|hamle|taş|rakip|altın|kazan|seç|geri|yeni|puan|süre|oda|kod|mod|gün|sefer|rün|ipucu|pencere|kupa)\b/i;
 
 /** Tek bir metni çevirir (bulunamazsa null) */
 export function translate(text: string): string | null {

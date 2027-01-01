@@ -65,6 +65,7 @@ Son güncelleme: v2.8.0 (29 Aralık 2026)
 - **+** Taktik Zindanı (Puzzle Rush): 3 dakika ve 3 can, her doğru bulmacada zorluk artar; en iyi skor, altın ve Zindan Fatihi başarımı (v2.2)
 - **+** Günlük bulmaca ve seri takibi: Lichess CC0 veritabanından seçilmiş 1.326 bulmaca, pazartesi kolaydan pazar ustaya zorluk, günlük seri ve son 7 gün takvimi, altın ödülü, 3 yeni başarım, sınırsız alıştırma bulmacası (v1.9)
 - **+** Ölümsüz Maçlar: ünlü bir maçta ustanın hamlesini bul, 3D emanet kazan. İlk maç Opera Maçı (Morphy, 1858), emaneti altın opera dürbünü (v2.8); Ölümsüz Oyun, Her Dem Yeşil, Yüzyılın Oyunu, Viyana Minyatürü ve Şahın Yürüyüşü eklendi (v2.9)
+- **+** Hazine Odası: 22 başarım katedralde 3D kupa olarak durur, tek tek gezilir (v2.10)
 
 ## 5. Ses ve atmosfer
 

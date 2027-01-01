@@ -1,6 +1,6 @@
 // Başarımlar: maç sonunda ve hamle sırasında kontrol edilir, profilde açılış zamanıyla saklanır.
 import type { Profile } from './profile';
-import { BOTS, STORY } from './data';
+import { BOTS, STORY } from './data.ts';
 
 export type Tier = 'bronz' | 'gumus' | 'altin' | 'efsane';
 
